@@ -202,7 +202,7 @@ def dispatch(tmp_path, monkeypatch, db):
         cfg = FakeCfg(tmp_path, **shorts)
         cands = db.execute("SELECT * FROM catalog_shorts WHERE status='pending' "
                            "ORDER BY created_at, id").fetchall()
-        return D.run_queue(cfg, youtube, db, cands, limit=limit, ig_budget=0)
+        return D.run_queue(cfg, youtube, db, cands, limit=limit, ig_budget=0)[:2]
     return run, rec
 
 
@@ -222,6 +222,38 @@ def test_materialises_from_public_reupload_with_offset(dispatch, db, tmp_path):
     r = row(db, sid)
     assert r["status"] == "posted" and r["yt_short_id"] == f"YT{sid}" and r["mp4_path"] is None
     assert list((tmp_path / "work").iterdir()) == []          # clip + lecture gone
+
+
+def test_offset_applied_only_to_reupload(dispatch, db, monkeypatch):
+    run, rec = dispatch
+    calls = []
+    real_cut = D.cut_clip
+
+    def spy(**k):
+        calls.append((k["start_seconds"], k["end_seconds"], Path(k["srt_path"]).read_text(encoding="utf-8")))
+        return real_cut(**k)
+    monkeypatch.setattr(D, "cut_clip", spy)
+    add_parent(db, cid=1, reupload="RE1")
+    add_parent(db, cid=2, src="SRC2", reupload="REPRIV")
+    add_short(db, parent=1)
+    add_short(db, parent=2)
+    run(FakeYouTube({"RE1": "public", "REPRIV": "private"}), limit=2)
+    assert rec["downloads"] == ["RE1", "SRC2"]
+    (s1, e1, srt1), (s2, e2, srt2) = calls
+    assert (s1, e1) == (5.0, 9.0) and "00:00:04,000 --> 00:00:06,000" in srt1   # +3 s intro
+    assert (s2, e2) == (2.0, 6.0) and "00:00:01,000 --> 00:00:03,000" in srt2   # source as-is
+
+
+def test_privacy_api_error_is_a_skip_not_an_attempt(dispatch, db):
+    run, rec = dispatch
+    add_parent(db, cid=1, src="L-x", reupload="RE1", quality="local")
+    sid = add_short(db)
+
+    class Broken(FakeYouTube):
+        def videos(self):
+            raise RuntimeError("503 backend error")
+    assert run(Broken()) == (0, 0)
+    assert row(db, sid)["cut_attempts"] == 0 and row(db, sid)["status"] == "pending"
 
 
 def test_private_reupload_falls_back_to_source(dispatch, db):
@@ -312,3 +344,8 @@ def test_dry_run_lists_both_kinds(db, tmp_path, monkeypatch, capsys):
     D.main()
     out = capsys.readouterr().out
     assert "CUT-ON-POST 2.0-6.0s offset=3.0" in out and "cut-on-post waiting: 1" in out
+    assert "pending picked: 2" in out
+    monkeypatch.setattr("sys.argv", ["shorts_dispatcher.py", "--short-id", "1", "--dry-run"])
+    D.main()
+    out = capsys.readouterr().out
+    assert "WOULD POST id=1 " in out and "WOULD POST id=2" not in out

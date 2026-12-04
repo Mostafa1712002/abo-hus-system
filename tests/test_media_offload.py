@@ -19,6 +19,7 @@ KW = {"min_size_mb": 1 / 1024, "stable_hours": 6, "daily_cap": 3}   # 1 KB thres
 class FakeYT:
     def __init__(self):
         self.status = {}          # video id -> uploadStatus
+        self.privacy = "unlisted"
 
     def videos(self):
         yt = self
@@ -26,7 +27,7 @@ class FakeYT:
         class _V:
             def list(self, part, id):
                 s = yt.status.get(id)
-                items = [{"status": {"uploadStatus": s, "privacyStatus": "unlisted"}}] if s else []
+                items = [{"status": {"uploadStatus": s, "privacyStatus": yt.privacy}}] if s else []
                 return SimpleNamespace(execute=lambda: {"items": items})
         return _V()
 
@@ -121,6 +122,32 @@ def test_youtube_rejection_keeps_file(tmp_path):
     assert f.exists() and not (tmp_path / "a.mp4.youtube.json").exists()
     M.run(tmp_path, yt, up, now=40 * H, **KW)
     assert up.calls == ["a.mp4"]                       # not re-uploaded automatically
+
+
+def test_not_unlisted_is_never_deleted(tmp_path):
+    f = big(tmp_path, "a.mp4")
+    yt, up = FakeYT(), Uploader()
+    M.run(tmp_path, yt, up, now=0, **KW)
+    M.run(tmp_path, yt, up, now=7 * H, **KW)
+    yt.status["VID1"] = "processed"
+    yt.privacy = "private"
+    M.run(tmp_path, yt, up, now=8 * H, **KW)
+    assert f.exists() and not (tmp_path / "a.mp4.youtube.json").exists()
+    assert "expected 'unlisted'" in next(iter(M.load_ledger(tmp_path).values()))["last_error"]
+
+
+def test_crash_during_upload_is_not_retried(tmp_path):
+    f = big(tmp_path, "a.mp4")
+    up = Uploader()
+    M.run(tmp_path, FakeYT(), up, now=0, **KW)
+
+    def dies(path, title, description):
+        raise SystemExit("killed")             # not an Exception: the process just ends
+    with pytest.raises(SystemExit):
+        M.run(tmp_path, FakeYT(), dies, now=7 * H, **KW)
+    assert next(iter(M.load_ledger(tmp_path).values()))["state"] == "uploading"
+    M.run(tmp_path, FakeYT(), up, now=40 * H, **KW)
+    assert up.calls == [] and f.exists()
 
 
 def test_never_offloads_twice(tmp_path):
