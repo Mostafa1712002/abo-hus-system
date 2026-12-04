@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -199,6 +200,56 @@ def _crop_srt(src: Path, dst: Path, start: float, end: float) -> None:
         counter += 1
 
     dst.write_text("\n\n".join(out_blocks), encoding="utf-8")
+
+
+_SRT_TS = re.compile(r"(\d{2}):(\d{2}):(\d{2}),(\d{3})")
+
+
+def srt_window(text: str, start: float, end: float, shift: float = 0.0) -> str:
+    """SRT blocks that overlap [start, end], timestamps kept (plus `shift` seconds).
+
+    Used for cut-on-post: the queue row keeps only the clip's captions, and the shift moves
+    them onto the re-upload's timeline (which has the intro in front).
+    """
+    def sec(g) -> float:
+        h, m, s, ms = (int(x) for x in g)
+        return h * 3600 + m * 60 + s + ms / 1000
+
+    def fmt(s: float) -> str:
+        ms = max(0, int(round(s * 1000)))
+        return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+    out = []
+    for block in re.split(r"\n\s*\n", (text or "").strip()):
+        stamps = _SRT_TS.findall(block)
+        if len(stamps) < 2 or sec(stamps[1]) <= start or sec(stamps[0]) >= end:
+            continue
+        out.append(_SRT_TS.sub(lambda m: fmt(sec(m.groups()) + shift), block))
+    return "\n\n".join(out) + ("\n" if out else "")
+
+
+CUT_ON_POST_COLUMNS = (
+    ("cut_on_post", "INTEGER DEFAULT 0"),
+    ("clip_start", "REAL"),
+    ("clip_end", "REAL"),
+    ("clip_srt", "TEXT"),
+    ("intro_offset", "REAL"),
+    ("cut_settings_json", "TEXT"),
+    ("cut_attempts", "INTEGER DEFAULT 0"),
+)
+
+
+def add_cut_on_post_columns(con) -> None:
+    """Idempotent: add the cut-on-post columns to catalog_shorts (table must exist)."""
+    import sqlite3
+    have = {r[1] for r in con.execute("PRAGMA table_info(catalog_shorts)")}
+    for name, typ in CUT_ON_POST_COLUMNS:
+        if name not in have:
+            try:
+                con.execute(f"ALTER TABLE catalog_shorts ADD COLUMN {name} {typ}")
+            except sqlite3.OperationalError:
+                pass  # added by a concurrent process
+    con.commit()
 
 
 def cut_all_shorts(
