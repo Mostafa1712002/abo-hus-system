@@ -42,3 +42,10 @@ catalog_full_worker (flag on)                 shorts_dispatcher (every 4 h, --li
 - Work dir: `shorts.materialize_dir` (default `/opt/abuhafs/catalog_shorts/_materialize`),
   one sub-dir per short, removed in `finally`.
 - A post failure after a successful cut is handled as today (status failed).
+
+## Review follow-ups
+- `--short-id N` limits a run to one short: use it for the first supervised run, because
+  file-less rows score 6.0 like the pre-cut backlog and the stable sort keeps them behind it.
+- A failed privacy API call is a skip, not a counted attempt.
+- The work dir is wiped before each download (a killed run could leave a half file that
+  yt-dlp would take as finished).

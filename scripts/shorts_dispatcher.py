@@ -194,7 +194,10 @@ def pick_copy(youtube, parent, intro_offset, cache: dict):
     re_id = (parent["reupload_yt_id"] or "").strip()
     if re_id and intro_offset is not None:
         if re_id not in cache:
-            cache[re_id] = _privacy(youtube, re_id)
+            try:
+                cache[re_id] = _privacy(youtube, re_id)
+            except Exception as e:   # API hiccup: try again next run, don't burn an attempt
+                raise SkipShort(f"privacy check of {re_id} failed: {e}")
         if cache[re_id] in ("public", "unlisted"):
             return re_id, float(intro_offset)
     src = (parent["youtube_id"] or "").strip()
@@ -215,6 +218,7 @@ def materialise(cfg: Config, youtube, con: sqlite3.Connection, row, work: Path,
     from catalog_download_worker import loader_download
     sc = cfg.shorts
     floor = float(sc.get("materialize_min_free_gb", 5))
+    work.parent.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(str(work.parent)).free / 1024 ** 3
     if free < floor:
         raise DiskLow(f"free disk {free:.1f} GB < {floor} GB floor")
@@ -224,7 +228,8 @@ def materialise(cfg: Config, youtube, con: sqlite3.Connection, row, work: Path,
         raise RuntimeError(f"parent catalog row {row['parent_catalog_id']} missing")
     vid, off = pick_copy(youtube, parent, row["intro_offset"], cache)
     st = json.loads(row["cut_settings_json"] or "{}")
-    work.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(work, ignore_errors=True)   # leftovers of a killed run: yt-dlp would trust a half file
+    work.mkdir(parents=True)
     lecture = work / f"{vid}.mp4"
     log.info("cut-on-post id=%s: downloading %s (offset %.2fs)", row["id"], vid, off)
     loader_download(vid, lecture, "720")
@@ -407,6 +412,8 @@ def post_one_short(cfg: Config, youtube, con: sqlite3.Connection, row,
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=3, help="max shorts to post this run")
+    ap.add_argument("--short-id", type=int, default=0,
+                    help="only this pending short (first supervised cut-on-post run)")
     ap.add_argument("--dry-run", action="store_true",
                     help="list what WOULD be posted (incl. IG-cap decision), no posting")
     args = ap.parse_args()
@@ -422,6 +429,8 @@ def main() -> None:
     pending = con.execute(
         "SELECT * FROM catalog_shorts WHERE status='pending' "
         "ORDER BY created_at ASC, id ASC").fetchall()
+    if args.short_id:
+        pending = [r for r in pending if r["id"] == args.short_id]
     pool_n = int(args.limit) * POOL_FACTOR
     pool = [r for r in pending if not _is_cut_on_post(r)][:pool_n]
     # cut-on-post rows have no file to review yet: they are reviewed right after the cut.
@@ -450,7 +459,7 @@ def main() -> None:
 
     ig_used = ig_posts_last_24h(con)
     ig_budget = max(0, IG_DAILY_CAP - ig_used)
-    print(f"pending candidates: {len(scored)}  |  IG posted last 24h: {ig_used}/{IG_DAILY_CAP}  "
+    print(f"pending picked: {min(len(scored), int(args.limit))}  |  IG posted last 24h: {ig_used}/{IG_DAILY_CAP}  "
           f"(remaining IG slots this window: {ig_budget})")
 
     if args.dry_run:
@@ -479,22 +488,24 @@ def main() -> None:
         ROOT / "credentials" / "client_secret.json",
         ROOT / "credentials" / "token.json")
 
-    posted, failed = run_queue(cfg, youtube, con, [r for _, r in scored],
-                               limit=int(args.limit), ig_budget=ig_budget)
-    print(f"\ndone: posted={posted} failed={failed}")
+    posted, failed, ig_left, used_quota = run_queue(
+        cfg, youtube, con, [r for _, r in scored], limit=int(args.limit), ig_budget=ig_budget)
+    print(f"\ndone: posted={posted} failed={failed} ig_slots_left~{ig_left} "
+          f"yt_quota_used~{used_quota}")
     con.close()
 
 
 def run_queue(cfg: Config, youtube, con: sqlite3.Connection, candidates, *,
               limit: int, ig_budget: int):
-    """Post up to `limit` shorts from `candidates` (best first). Returns (posted, failed).
+    """Post up to `limit` shorts from `candidates` (best first).
+
+    Returns (posted, failed, ig slots left, YT quota used).
 
     A pre-cut short that fails uses up its slot, as before. A cut-on-post short that can't
     be pulled, cut or passes review does not: the next candidate gets the slot.
     """
     work_root = Path(cfg.shorts.get("materialize_dir", "/opt/abuhafs/catalog_shorts/_materialize"))
     max_cuts = int(cfg.shorts.get("materialize_max_per_run", 3))
-    work_root.mkdir(parents=True, exist_ok=True)
     privacy_cache: dict = {}
     cuts = 0
     disk_low = False
@@ -550,7 +561,7 @@ def run_queue(cfg: Config, youtube, con: sqlite3.Connection, candidates, *,
         finally:
             if work is not None:
                 shutil.rmtree(work, ignore_errors=True)   # clip, lecture, captions, partials
-    return posted, failed
+    return posted, failed, ig_left, used_quota
 
 
 def post_and_record(cfg: Config, youtube, con: sqlite3.Connection, r, *, ig_allowed: bool) -> dict:
