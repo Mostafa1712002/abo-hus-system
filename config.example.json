@@ -102,7 +102,19 @@
     "burn_subtitles": false,
     "subtitle_font_size": 48,
     "add_logo_to_shorts": true,
-    "logo_path": "assets/logo.png"
+    "logo_path": "assets/logo.png",
+    "cut_on_post": false,
+    "materialize_dir": "/opt/abuhafs/catalog_shorts/_materialize",
+    "materialize_min_free_gb": 5,
+    "materialize_max_per_run": 3
+  },
+
+  "media_offload": {
+    "enabled": false,
+    "root": "/opt/abuhafs/media_library",
+    "min_size_mb": 200,
+    "stable_hours": 6,
+    "daily_cap": 3
   },
 
   "ai_prompts": {
