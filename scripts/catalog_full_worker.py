@@ -257,6 +257,14 @@ def enqueue_shorts_uncut(con: sqlite3.Connection, *, parent_catalog_id: int,
     return n
 
 
+def cut_settings(cfg) -> dict:
+    """The cut_clip settings stored on a cut-on-post row (cut_settings_json)."""
+    return {k: cfg.shorts.get(k, d) for k, d in (
+        ("output_aspect", "9:16"), ("burn_subtitles", False),
+        ("subtitle_font_size", 48), ("word_level_captions", False),
+        ("caption_font_name", "Noto Sans Arabic"))}
+
+
 def _intro_offset(with_intro: Path, original: Path):
     """Seconds the uploaded file runs ahead of the lecture (the intro). None if unknown."""
     if Path(with_intro) == Path(original):
@@ -788,10 +796,7 @@ def process_video(cfg, youtube, gemini, row, dry_run=False) -> dict:
             "next_teaser": next_teaser,
             "srt_text": srt_text,
             "intro_offset": intro_offset,
-            "settings": {k: cfg.shorts.get(k, d) for k, d in (
-                ("output_aspect", "9:16"), ("burn_subtitles", False),
-                ("subtitle_font_size", 48), ("word_level_captions", False),
-                ("caption_font_name", "Noto Sans Arabic"))},
+            "settings": cut_settings(cfg),
         }
     elif md is not None and cfg.shorts.get("enabled", True) and md.important_clips and _slug not in NO_SHORTS_SLUGS:
         # write the SRT to disk so burn-in / clip-cropping can use it

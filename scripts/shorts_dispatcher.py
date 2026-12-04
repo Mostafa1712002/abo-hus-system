@@ -467,7 +467,10 @@ def main() -> None:
     con.commit()
     scored += [(6.0, r) for r in uncut]
 
-    scored.sort(key=lambda x: -x[0])   # stable: equal scores keep queue order
+    # equal scores go in queue order, pre-cut and cut-on-post alike, so a short converted to
+    # cut-on-post (scripts/convert_precut_shorts.py) keeps its place instead of waiting behind
+    # every newer pre-cut one
+    scored.sort(key=lambda x: (-x[0], x[1]["created_at"] or "", x[1]["id"]))
     if scored:
         print("  reviewed pool: " + ", ".join(
             f"id={r['id']}:{s}" for s, r in scored[:pool_n] if not _is_cut_on_post(r))
