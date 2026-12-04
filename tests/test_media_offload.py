@@ -107,9 +107,20 @@ def test_failed_upload_keeps_file_and_logs(tmp_path, caplog):
     assert f.exists() and "quotaExceeded" in caplog.text
     e = next(iter(M.load_ledger(tmp_path).values()))
     assert e["state"] == "watching" and "quotaExceeded" in e["last_error"]
-    up.fail = False
     M.run(tmp_path, FakeYT(), up, now=8 * H, **KW)
-    assert len(up.calls) == 2                          # retried on a later run, still counted
+    assert len(up.calls) == 1                          # not again on the next tick
+    up.fail = False
+    M.run(tmp_path, FakeYT(), up, now=32 * H, **KW)
+    assert len(up.calls) == 2                          # a day later it is
+
+
+def test_three_failed_uploads_and_the_file_is_left_alone(tmp_path):
+    f = big(tmp_path, "a.mp4")
+    up = Uploader(fail=True)
+    for day in range(6):
+        M.run(tmp_path, FakeYT(), up, now=day * 25 * H, **KW)
+    e = next(iter(M.load_ledger(tmp_path).values()))
+    assert len(up.calls) == 3 and e["state"] == "failed" and f.exists()
 
 
 def test_youtube_rejection_keeps_file(tmp_path):

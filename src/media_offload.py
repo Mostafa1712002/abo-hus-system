@@ -24,6 +24,7 @@ VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 SKIP_DIRS = {".jobs", ".offload"}
 SIDECAR = ".youtube.json"
 DAY = 86400
+MAX_ATTEMPTS = 3        # failed uploads of one file before it is left for a person
 
 
 def sidecar_for(path: Path) -> Path:
@@ -129,8 +130,10 @@ def run(root: Path, youtube, upload, *, min_size_mb: float = 200, stable_hours: 
     # every attempt (ok or failed) spends upload quota, so every attempt counts
     used = sum(1 for e in ledger.values()
                if e.get("last_attempt") is not None and e["last_attempt"] > now - DAY)
+    # a file that failed is tried again a day later, not on the next tick: each try costs upload quota
     ready = sorted((e["first_seen"], k) for k, e in ledger.items()
-                   if e["state"] == "watching" and now - e["first_seen"] >= stable_hours * 3600)
+                   if e["state"] == "watching" and now - e["first_seen"] >= stable_hours * 3600
+                   and (e.get("last_attempt") is None or e["last_attempt"] <= now - DAY))
     counts = {"uploaded": 0, "failed": 0, "watching": sum(e["state"] == "watching" for e in ledger.values())}
     for _, key in ready:
         if used >= daily_cap:
@@ -146,9 +149,11 @@ def run(root: Path, youtube, upload, *, min_size_mb: float = 200, stable_hours: 
         try:
             vid = upload(path, path.stem[:100], path.name)
         except Exception as ex:
-            e.update(state="watching", last_error=str(ex)[:300])
+            gave_up = e["attempts"] >= MAX_ATTEMPTS
+            e.update(state="failed" if gave_up else "watching", last_error=str(ex)[:300])
             counts["failed"] += 1
-            log.error("✗ upload %s failed (file kept): %s", e["rel"], e["last_error"])
+            log.error("✗ upload %s failed (file kept%s): %s", e["rel"],
+                      ", no more tries" if gave_up else "", e["last_error"])
             save_ledger(root, ledger)
             continue
         e.update(state="uploaded", video_id=vid, uploaded_at=now, last_error=None)
