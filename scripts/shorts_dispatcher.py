@@ -29,7 +29,8 @@ dispatcher downloads the parent lecture (our re-upload once public/unlisted, shi
 the intro offset; else the source video), cuts the clip with cut_clip and the stored
 settings, reviews it, posts it as above and removes everything it downloaded. Download or
 cut failures stay pending with cut_attempts+1 and become 'failed' after 3; a parent that
-can't be pulled yet is skipped without an attempt.
+can't be pulled yet is skipped without an attempt, and when YouTube blocks this server's
+downloads ("Sign in to confirm you're not a bot") cutting stops for the run, also without one.
 
 Usage:
   python scripts/shorts_dispatcher.py --limit 3
@@ -175,6 +176,15 @@ class DiskLow(Exception):
     """Free disk under the floor - stop materialising for this run."""
 
 
+class DownloadsBlocked(Exception):
+    """YouTube refuses this server's downloads right now - stop materialising for this run."""
+
+
+# yt-dlp's last lines when YouTube asks the server to sign in ("Sign in to confirm you're not a bot ...
+# how to pass cookies"). It comes and goes with the proxy's exit address and is not the short's fault.
+BLOCKED_MARKS = ("Sign in to confirm", "not a bot", "cookies")
+
+
 def _is_cut_on_post(row) -> bool:
     return bool(row["cut_on_post"]) and not row["mp4_path"]
 
@@ -232,7 +242,12 @@ def materialise(cfg: Config, youtube, con: sqlite3.Connection, row, work: Path,
     work.mkdir(parents=True)
     lecture = work / f"{vid}.mp4"
     log.info("cut-on-post id=%s: downloading %s (offset %.2fs)", row["id"], vid, off)
-    loader_download(vid, lecture, "720")
+    try:
+        loader_download(vid, lecture, "720")
+    except Exception as e:
+        if any(mark in str(e) for mark in BLOCKED_MARKS):
+            raise DownloadsBlocked(f"YouTube blocked the download of {vid}: {str(e)[-120:]}")
+        raise
     srt = work / "clip.srt"
     srt.write_text(srt_window(row["clip_srt"] or "", row["clip_start"], row["clip_end"], off),
                    encoding="utf-8")
@@ -531,7 +546,7 @@ def run_queue(cfg: Config, youtube, con: sqlite3.Connection, candidates, *,
                     cuts -= 1          # nothing downloaded
                     log.info("⏭ cut-on-post id=%s skipped: %s", r["id"], e)
                     continue
-                except DiskLow as e:
+                except (DiskLow, DownloadsBlocked) as e:   # no attempt counted: the short waits
                     disk_low = True
                     log.warning("⛔ cut-on-post paused this run: %s", e)
                     continue

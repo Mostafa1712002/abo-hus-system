@@ -182,6 +182,9 @@ def dispatch(tmp_path, monkeypatch, db):
 
     def fake_download(yt_id, out, fmt="720"):
         rec["downloads"].append(yt_id)
+        if yt_id.startswith("BLOCKED"):
+            raise RuntimeError("yt-dlp rc=1:  See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  "
+                               "for how to manually pass cookies.")
         if yt_id.startswith("BROKEN"):
             Path(out).write_bytes(b"half")          # partial left at the final name
             raise RuntimeError("yt-dlp rc=1: HTTP Error 403")
@@ -293,6 +296,19 @@ def test_download_failure_counts_attempts_then_fails_and_cleans_up(dispatch, db,
     run(yt)
     r = row(db, bad)
     assert (r["status"], r["cut_attempts"]) == ("failed", 3)
+
+
+def test_youtube_blocking_the_server_costs_no_attempt_and_stops_cutting_for_the_run(dispatch, db, tmp_path):
+    run, rec = dispatch
+    add_parent(db, cid=1, src="BLOCKED1", reupload="", quality="720")
+    add_parent(db, cid=2, src="SRC2", reupload="RE2")
+    first = add_short(db, parent=1)
+    second = add_short(db, parent=2)
+    assert run(FakeYouTube({"RE2": "public"})) == (0, 0)
+    assert rec["downloads"] == ["BLOCKED1"]                    # no second download into the same wall
+    for sid in (first, second):
+        assert (row(db, sid)["status"], row(db, sid)["cut_attempts"]) == ("pending", 0)
+    assert list((tmp_path / "work").iterdir()) == []
 
 
 def test_cut_failure_cleans_up(dispatch, db, tmp_path, monkeypatch):
