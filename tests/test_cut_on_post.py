@@ -14,6 +14,7 @@ from conftest import SRT, FakeCfg, make_video, probe
 
 import catalog_full_worker as W
 import shorts_dispatcher as D
+from catalog_download_worker import _reason
 from src.ai_generator import ImportantClip, VideoMetadata
 from src.shorts_cutter import srt_window
 
@@ -173,6 +174,14 @@ def add_short(db, *, parent=1, mp4=None, offset=3.0, attempts=0, clip=(2.0, 6.0)
     return cur.lastrowid
 
 
+HINT = ("Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/"
+        "FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/"
+        "yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies")
+BOT_WALL = ("WARNING: [youtube] No title found in player responses\n"
+            "ERROR: [youtube] BLOCKED1: Sign in to confirm you\u2019re not a bot. This helps protect our community. " + HINT)
+PRIVATE_VIDEO = ("ERROR: [youtube] PRIVATE1: Private video. Sign in if you've been granted access to this video. " + HINT)
+
+
 @pytest.fixture
 def dispatch(tmp_path, monkeypatch, db):
     """run_queue with downloads and posting replaced. Returns (runner, record)."""
@@ -183,8 +192,9 @@ def dispatch(tmp_path, monkeypatch, db):
     def fake_download(yt_id, out, fmt="720"):
         rec["downloads"].append(yt_id)
         if yt_id.startswith("BLOCKED"):
-            raise RuntimeError("yt-dlp rc=1:  See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  "
-                               "for how to manually pass cookies.")
+            raise RuntimeError("yt-dlp rc=1: " + _reason(BOT_WALL))
+        if yt_id.startswith("PRIVATE"):
+            raise RuntimeError("yt-dlp rc=1: " + _reason(PRIVATE_VIDEO))
         if yt_id.startswith("BROKEN"):
             Path(out).write_bytes(b"half")          # partial left at the final name
             raise RuntimeError("yt-dlp rc=1: HTTP Error 403")
@@ -309,6 +319,18 @@ def test_youtube_blocking_the_server_costs_no_attempt_and_stops_cutting_for_the_
     for sid in (first, second):
         assert (row(db, sid)["status"], row(db, sid)["cut_attempts"]) == ("pending", 0)
     assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_a_private_parent_is_a_failed_attempt_not_a_block(dispatch, db):
+    run, rec = dispatch
+    add_parent(db, cid=1, src="PRIVATE1", reupload="", quality="720")
+    add_parent(db, cid=2, src="SRC2", reupload="RE2")
+    dead = add_short(db, parent=1)
+    good = add_short(db, parent=2)
+    assert run(FakeYouTube({"RE2": "public"})) == (1, 0)       # cutting goes on past it
+    assert (row(db, dead)["status"], row(db, dead)["cut_attempts"]) == ("pending", 1)
+    assert "Private video" in row(db, dead)["last_error"]
+    assert row(db, good)["status"] == "posted"
 
 
 def test_cut_failure_cleans_up(dispatch, db, tmp_path, monkeypatch):

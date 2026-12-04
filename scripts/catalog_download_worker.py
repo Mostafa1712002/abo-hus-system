@@ -44,7 +44,14 @@ def _ytdlp(yt_id: str, out_path: Path, fmt: str) -> None:
            f"https://www.youtube.com/watch?v={yt_id}"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
     if r.returncode != 0 or not out_path.exists():
-        raise RuntimeError(f"yt-dlp rc={r.returncode}: {(r.stderr or r.stdout).strip()[-250:]}")
+        raise RuntimeError(f"yt-dlp rc={r.returncode}: {_reason((r.stderr or r.stdout).strip())}")
+
+
+def _reason(output: str) -> str:
+    """yt-dlp's ERROR line. Its last lines alone are the same "how to pass cookies" hint for a
+    bot wall, a private video and an age gate, so the tail cannot tell them apart."""
+    error = next((line for line in output.splitlines() if line.startswith("ERROR")), "")
+    return error[:250] if error else output[-250:]
 
 
 def loader_download(yt_id: str, out_path: Path, fmt: str = "720") -> dict:

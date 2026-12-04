@@ -180,9 +180,10 @@ class DownloadsBlocked(Exception):
     """YouTube refuses this server's downloads right now - stop materialising for this run."""
 
 
-# yt-dlp's last lines when YouTube asks the server to sign in ("Sign in to confirm you're not a bot ...
-# how to pass cookies"). It comes and goes with the proxy's exit address and is not the short's fault.
-BLOCKED_MARKS = ("Sign in to confirm", "not a bot", "cookies")
+# YouTube asking the server to prove itself ("Sign in to confirm you're not a bot"). It comes and goes
+# with the proxy's exit address and is not the short's fault. A private or age-gated video says
+# "Sign in" too, with the same cookies hint after it, so only the bot wording counts.
+BLOCKED_MARKS = ("not a bot",)
 
 
 def _is_cut_on_post(row) -> bool:
