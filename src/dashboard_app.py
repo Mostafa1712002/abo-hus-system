@@ -1536,7 +1536,7 @@ import mimetypes as _media_mimetypes  # kept for reference; NOT trusted for serv
 from fastapi import File as _MediaFile, UploadFile as _MediaUploadFile
 from fastapi.responses import StreamingResponse as _MediaStreamingResponse
 
-MEDIA_ROOT = PROJECT_ROOT.parent / "media_library"
+MEDIA_ROOT = Path(os.environ.get("ABUHAFS_MEDIA_ROOT", str(PROJECT_ROOT.parent / "media_library")))
 _MEDIA_JOBS_DIR = MEDIA_ROOT / ".jobs"
 _MEDIA_AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".aac", ".ogg", ".opus", ".flac"}
 _MEDIA_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
@@ -1616,6 +1616,15 @@ def _media_items() -> list:
     return items
 
 
+def _media_offloaded_items(root):
+    from src.media_offload import offloaded_items  # big files moved to YouTube (unlisted)
+    try:
+        return offloaded_items(root)
+    except Exception as e:  # never break the page over a bad sidecar
+        logger.warning("media offloaded list failed: %s", e)
+        return []
+
+
 def _media_extract_drive_id(url: str):
     url = (url or "").strip()
     m = _media_re.search(r"/d/([A-Za-z0-9_-]{20,})", url) or _media_re.search(
@@ -1637,6 +1646,7 @@ async def media_page(request: Request, user: User = Depends(current_user)):
             "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "channel_name": "قناة الشيخ سامي العربي",
             "items": _media_items(),
+            "offloaded": _media_offloaded_items(MEDIA_ROOT),
             "user_name": user.name or user.email,
         },
     )

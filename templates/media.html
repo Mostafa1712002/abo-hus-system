@@ -128,6 +128,27 @@
       <p class="text-slate-500 text-sm">لا توجد ملفات بعد. أضف أول ملف من الأعلى (Drive أو رفع).</p>
       {% endif %}
     </div>
+
+    {% if offloaded %}
+    <!-- Big videos moved to YouTube (unlisted) to free the server disk -->
+    <div class="card p-4 mt-6">
+      <h2 class="text-lg font-semibold text-slate-200 mb-1">اتنقلت على يوتيوب</h2>
+      <p class="text-xs text-slate-500 mb-4">فيديوهات كبيرة اترفعت على القناة (غير مُدرجة) واتمسحت من السيرفر عشان المساحة.</p>
+      <div class="space-y-2">
+        {% for it in offloaded %}
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 py-2 border-b border-slate-800 last:border-0">
+          <div class="flex-1 min-w-0">
+            <div class="text-slate-100 truncate">☁️ {{ it.name }}</div>
+            <div class="text-xs text-slate-500">
+              {% if it.folder %}<span class="text-slate-400">{{ it.folder }}</span> · {% endif %}{{ it.size_mb }} MB · اترفع {{ it.date }}
+            </div>
+          </div>
+          <a class="btn shrink-0" href="{{ it.url }}" target="_blank" rel="noopener">فتح على يوتيوب</a>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
   </main>
 
   <script>
