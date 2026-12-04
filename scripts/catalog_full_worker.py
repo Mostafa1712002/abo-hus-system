@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sqlite3
 import re
 import subprocess
@@ -47,7 +48,8 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path("/opt/abuhafs/youtube-auto-uploader")
+# ABUHAFS_ROOT / ABUHAFS_DB only exist for local tests; the server uses the defaults.
+ROOT = Path(os.environ.get("ABUHAFS_ROOT", "/opt/abuhafs/youtube-auto-uploader"))
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 try:
@@ -59,7 +61,8 @@ except Exception:
 from src.config import Config
 from src.ai_generator import (GeminiGenerator, metadata_to_dict, VideoMetadata, Chapter,
                               ImportantClip, TelegramQuote)
-from src.shorts_cutter import cut_all_shorts, is_garbled_arabic
+from src.shorts_cutter import (add_cut_on_post_columns, cut_all_shorts, is_garbled_arabic,
+                               srt_window)
 from src.thumbnail import make_thumbnail
 from src.youtube_uploader import (
     add_video_to_playlist,
@@ -88,7 +91,7 @@ except Exception:  # pragma: no cover - keep worker importable even if missing
     gemini_web = None
 
 # ---------------------------------------------------------------------------
-DB = ROOT / "data" / "abuhafs.db"
+DB = Path(os.environ.get("ABUHAFS_DB", str(ROOT / "data" / "abuhafs.db")))
 SRT_CACHE = Path("/opt/abuhafs/catalog_meta")     # cache fetched SRT here
 DESC_DIR = SRT_CACHE                              # optional cached descriptions
 # Persistent home for cut shorts AWAITING the paced dispatcher. NOT a temp dir:
@@ -221,6 +224,49 @@ def ensure_shorts_table(con: sqlite3.Connection) -> None:
         """
     )
     con.commit()
+    add_cut_on_post_columns(con)
+
+
+def enqueue_shorts_uncut(con: sqlite3.Connection, *, parent_catalog_id: int,
+                         parent_yt_id: str, parent_url: str, series: str,
+                         next_teaser: str, clips, srt_text: str,
+                         intro_offset, settings: dict) -> int:
+    """cut_on_post: one row per planned clip, no mp4. The dispatcher cuts it on its day."""
+    n = 0
+    for idx, clip in enumerate(clips, 1):
+        con.execute(
+            "INSERT INTO catalog_shorts ("
+            " parent_catalog_id, parent_yt_id, parent_url, series, next_teaser,"
+            " clip_index, mp4_path, thumb_path, title, description, hook, tags_json,"
+            " status, ig_attempted, created_at, cut_on_post, clip_start, clip_end,"
+            " clip_srt, intro_offset, cut_settings_json, cut_attempts"
+            ") VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?, 'pending', 0, datetime('now'),"
+            " 1,?,?,?,?,?,0)",
+            (parent_catalog_id, parent_yt_id, parent_url, series, next_teaser, idx,
+             (getattr(clip, "suggested_short_title", "") or "").strip(),
+             (getattr(clip, "description", "") or "").strip(),
+             (getattr(clip, "hook", "") or "").strip(),
+             json.dumps(list(getattr(clip, "tags", []) or []), ensure_ascii=False),
+             float(clip.start_seconds), float(clip.end_seconds),
+             srt_window(srt_text, clip.start_seconds, clip.end_seconds),
+             intro_offset, json.dumps(settings, ensure_ascii=False)),
+        )
+        n += 1
+    con.commit()
+    log.info("✓ enqueued %d uncut shorts (cut_on_post) for parent %s", n, parent_yt_id)
+    return n
+
+
+def _intro_offset(with_intro: Path, original: Path):
+    """Seconds the uploaded file runs ahead of the lecture (the intro). None if unknown."""
+    if Path(with_intro) == Path(original):
+        return 0.0          # prepend_intro failed and returned the original
+    try:
+        from review_short import _ffprobe_duration
+        return round(_ffprobe_duration(Path(with_intro)) - _ffprobe_duration(Path(original)), 3)
+    except Exception as e:
+        log.warning("intro offset probe failed (%s) - shorts can only use the source copy", e)
+        return None
 
 
 def enqueue_shorts(con: sqlite3.Connection, *, parent_catalog_id: int,
@@ -623,6 +669,8 @@ def process_video(cfg, youtube, gemini, row, dry_run=False) -> dict:
     intro_tmp = Path(f"/tmp/with_intro_{row['id']}.mp4")
     upload_path = Path(prepend_intro(str(mp4), str(intro_tmp)))
     log.info("intro prepend -> %s", upload_path.name)
+    cut_on_post = bool(cfg.shorts.get("cut_on_post", False))
+    intro_offset = _intro_offset(upload_path, mp4) if cut_on_post else None
 
     # ----- 4. Upload MAIN to YouTube (private) ---------------------------
     main_id = upload_video(
@@ -728,7 +776,24 @@ def process_video(cfg, youtube, gemini, row, dry_run=False) -> dict:
     if _slug in NO_SHORTS_SLUGS:
         log.info("shorts skipped for sensitive series %s (full video only)", _slug)
         md.important_clips = [] if md is not None else None
-    if md is not None and cfg.shorts.get("enabled", True) and md.important_clips and _slug not in NO_SHORTS_SLUGS:
+    if (cut_on_post and md is not None and cfg.shorts.get("enabled", True)
+            and md.important_clips and _slug not in NO_SHORTS_SLUGS):
+        # no cut here: the dispatcher cuts each short on its posting day (disk stays free)
+        result["_shorts_to_enqueue"] = {
+            "cut_on_post": True,
+            "clips": md.important_clips,
+            "cut_paths": [],
+            "parent_url": yt_url,
+            "series": series,
+            "next_teaser": next_teaser,
+            "srt_text": srt_text,
+            "intro_offset": intro_offset,
+            "settings": {k: cfg.shorts.get(k, d) for k, d in (
+                ("output_aspect", "9:16"), ("burn_subtitles", False),
+                ("subtitle_font_size", 48), ("word_level_captions", False),
+                ("caption_font_name", "Noto Sans Arabic"))},
+        }
+    elif md is not None and cfg.shorts.get("enabled", True) and md.important_clips and _slug not in NO_SHORTS_SLUGS:
         # write the SRT to disk so burn-in / clip-cropping can use it
         srt_path = Path(paths["output_srt"]) / f"{base}.srt"
         srt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -852,7 +917,23 @@ def main() -> None:
             # Enqueue the cut shorts for the paced dispatcher (Part A).
             enq = res.get("_shorts_to_enqueue")
             n_enqueued = 0
-            if enq and enq.get("cut_paths"):
+            if enq and enq.get("cut_on_post"):
+                try:
+                    n_enqueued = enqueue_shorts_uncut(
+                        con,
+                        parent_catalog_id=r["id"],
+                        parent_yt_id=res.get("main_id"),
+                        parent_url=enq["parent_url"],
+                        series=enq["series"],
+                        next_teaser=enq["next_teaser"],
+                        clips=enq["clips"],
+                        srt_text=enq["srt_text"],
+                        intro_offset=enq["intro_offset"],
+                        settings=enq["settings"],
+                    )
+                except Exception as e:
+                    log.warning("enqueue uncut shorts warn: %s", e)
+            elif enq and enq.get("cut_paths"):
                 try:
                     n_enqueued = enqueue_shorts(
                         con,
