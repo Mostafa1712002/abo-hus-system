@@ -25,3 +25,9 @@ so a rename on the page does not cause a second upload and a growing file gets a
 
 Sidecar is written before the delete; delete only after the API says processed and unlisted
 privacy was requested. Title = file stem (100 chars), description = original file name.
+
+## Review follow-ups
+- The script takes a non-blocking lock (`.offload/run.lock`); cron also wraps it in `flock -n`.
+- The entry is saved as `uploading` before `upload_video` starts; a process killed mid-upload
+  leaves it there and it is never sent again automatically (check it by hand with --dry-run).
+- Delete only when YouTube says `processed` AND privacy `unlisted`; anything else -> failed, file kept.

@@ -87,6 +87,11 @@ def _confirm(root: Path, youtube, ledger: dict, now: float) -> None:
             continue
         if up != "processed":
             continue            # still processing; next tick
+        if st.get("privacyStatus") != "unlisted":
+            e.update(state="failed", last_error=f"privacy is {st.get('privacyStatus')!r}, "
+                     "expected 'unlisted' - not deleting")
+            log.error("✗ %s: %s - file kept", e["rel"], e["last_error"])
+            continue
         path = _find_by_inode(root, int(key.split(":")[0])) or root / e["rel"]
         side = {"video_id": e["video_id"], "url": f"https://youtu.be/{e['video_id']}",
                 "original_size": e["size"], "original_name": path.name,
@@ -134,12 +139,14 @@ def run(root: Path, youtube, upload, *, min_size_mb: float = 200, stable_hours: 
         e = ledger[key]
         path = root / e["rel"]
         used += 1
-        e["last_attempt"] = now
-        e["attempts"] = e.get("attempts", 0) + 1
+        # saved BEFORE the upload: if this process dies mid-upload the entry stays
+        # 'uploading' and is never sent again automatically (check it by hand).
+        e.update(state="uploading", last_attempt=now, attempts=e.get("attempts", 0) + 1)
+        save_ledger(root, ledger)
         try:
             vid = upload(path, path.stem[:100], path.name)
         except Exception as ex:
-            e["last_error"] = str(ex)[:300]
+            e.update(state="watching", last_error=str(ex)[:300])
             counts["failed"] += 1
             log.error("✗ upload %s failed (file kept): %s", e["rel"], e["last_error"])
             save_ledger(root, ledger)

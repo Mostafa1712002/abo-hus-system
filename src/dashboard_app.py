@@ -1617,8 +1617,8 @@ def _media_items() -> list:
 
 
 def _media_offloaded_items(root):
-    from src.media_offload import offloaded_items  # big files moved to YouTube (unlisted)
     try:
+        from src.media_offload import offloaded_items  # big files moved to YouTube (unlisted)
         return offloaded_items(root)
     except Exception as e:  # never break the page over a bad sidecar
         logger.warning("media offloaded list failed: %s", e)

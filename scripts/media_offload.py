@@ -9,6 +9,7 @@ See src/media_offload.py for the rules. Usage: media_offload.py [--dry-run]
 from __future__ import annotations
 
 import argparse
+import fcntl
 import logging
 import os
 import sys
@@ -26,7 +27,7 @@ log = logging.getLogger("media_offload")
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dry-run", action="store_true", help="list big files and their state, no upload")
+    ap.add_argument("--dry-run", action="store_true", help="print the ledger (tracked files and their state), no upload")
     args = ap.parse_args()
 
     cfg = Config(str(ROOT / "config.json"))
@@ -40,6 +41,14 @@ def main() -> None:
         return
     if not mo.get("enabled", False):
         print("media_offload disabled")
+        return
+    lock_path = root / ".offload" / "run.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(lock_path, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)   # a long upload must not overlap the next tick
+    except BlockingIOError:
+        print("another media_offload run is busy")
         return
 
     from src.youtube_uploader import get_youtube_service, upload_video
