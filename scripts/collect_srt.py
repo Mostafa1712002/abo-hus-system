@@ -53,7 +53,7 @@ def main(categories):
     cats = ",".join(str(int(c)) for c in categories)
     rows = subprocess.run(
         MYSQL + ["-N", "-e", "SELECT id, video_id FROM videos WHERE deleted_at IS NULL AND IFNULL(subtitle_srt,'')='' "
-                 f"AND category_id IN ({cats}) ORDER BY FIELD(category_id,{cats}), id DESC"],
+                 f"AND category_id IN ({cats}) ORDER BY RAND()"],
         capture_output=True, text=True, check=True).stdout.split("\n")
     count = {"saved": 0, "bad": 0, "waiting": 0}
     for row in filter(None, rows):
