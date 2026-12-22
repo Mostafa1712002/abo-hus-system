@@ -236,6 +236,7 @@ CUT_ON_POST_COLUMNS = (
     ("intro_offset", "REAL"),
     ("cut_settings_json", "TEXT"),
     ("cut_attempts", "INTEGER DEFAULT 0"),
+    ("priority", "INTEGER DEFAULT 0"),      # higher posts first (hand-made clips), 0 = automatic cuts
 )
 
 

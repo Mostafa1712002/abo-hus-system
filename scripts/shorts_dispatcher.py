@@ -430,6 +430,8 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=3, help="max shorts to post this run")
     ap.add_argument("--short-id", type=int, default=0,
                     help="only this pending short (first supervised cut-on-post run)")
+    ap.add_argument("--min-priority", type=int, default=0,
+                    help="only shorts with at least this priority (1 = hand-made clips only)")
     ap.add_argument("--dry-run", action="store_true",
                     help="list what WOULD be posted (incl. IG-cap decision), no posting")
     args = ap.parse_args()
@@ -444,7 +446,8 @@ def main() -> None:
     # with captions that do not match its audio went out like any other.
     pending = con.execute(
         "SELECT * FROM catalog_shorts WHERE status='pending' "
-        "ORDER BY created_at ASC, id ASC").fetchall()
+        "AND priority>=? ORDER BY priority DESC, created_at ASC, id ASC",
+        (args.min_priority,)).fetchall()
     if args.short_id:
         pending = [r for r in pending if r["id"] == args.short_id]
     pool_n = int(args.limit) * POOL_FACTOR
@@ -455,6 +458,9 @@ def main() -> None:
 
     scored = []
     for r in pool:
+        if r["priority"]:       # already checked by a person; the review only knows our own cuts
+            scored.append((10.0, r))
+            continue
         rv = review_short(r)
         con.execute("UPDATE catalog_shorts SET review_verdict=?, review_score=?, review_json=? "
                     "WHERE id=?",
@@ -470,7 +476,9 @@ def main() -> None:
     # equal scores go in queue order, pre-cut and cut-on-post alike, so a short converted to
     # cut-on-post (scripts/convert_precut_shorts.py) keeps its place instead of waiting behind
     # every newer pre-cut one
-    scored.sort(key=lambda x: (-x[0], x[1]["created_at"] or "", x[1]["id"]))
+    # priority wins over any score; hand-made clips go in queue order, their order was chosen by a person
+    scored.sort(key=lambda x: (-x[1]["priority"], 0 if x[1]["priority"] else -x[0],
+                               x[1]["created_at"] or "", x[1]["id"]))
     if scored:
         print("  reviewed pool: " + ", ".join(
             f"id={r['id']}:{s}" for s, r in scored[:pool_n] if not _is_cut_on_post(r))
