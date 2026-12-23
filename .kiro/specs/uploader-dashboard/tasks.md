@@ -9,16 +9,21 @@
 - [x] 1.6 PC films JSON sent on the transcripts job's own connection
 - [x] 1.7 docs/dashboard.md rewritten
 
-## Phase 2: controls (user decides)
-- [ ] 2.1 Move a series or clip up/down, skip, retry
-- [ ] 2.2 Pause/resume a queue and set uploads per day
-- [ ] 2.3 Add site videos that are in no queue
+## Phase 2: controls (owner approved 2026-12-23)
+- [x] 2.0 Three empty lane times given to the general catalog (crontab backup /root/crontab.bak.lanes.20261223)
+- [ ] 2.1 `src/controls.py`, priority column, workers obey pause / order / films per day
+- [ ] 2.2 Buttons: pause, to the front, skip, retry, films per day, undo, list of actions
+- [ ] 2.3 Tests: each worker obeys; undo; not admin, cross-origin and wrong-queue requests refused
+- [ ] 2.4 Deploy, try each control on live and put it back
 
-## Phase 3: animated films
-- [ ] 3.1 Preview and approve films from the page before they enter the Shorts queue
+## Phase 3: films and one look
+- [ ] 3.1 Films page: play, filter, views
+- [ ] 3.2 All 1,000+ films with own title, picture and order copied to the server and queued, 1 a day
+- [ ] 3.3 Old pages in the same design; dead ones removed
+- [ ] 3.4 Site videos in no queue: add button
 
 | Phase | Tasks | Done |
 |---|---|---|
 | 1 | 7 | 7 |
-| 2 | 3 | 0 |
-| 3 | 1 | 0 |
+| 2 | 5 | 1 |
+| 3 | 4 | 0 |

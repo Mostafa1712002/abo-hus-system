@@ -35,3 +35,17 @@ dashboard (https://abuhafs.7erfa-system.com, FastAPI, already behind login).
 ## Non-functional
 - Read-only in v1. No du, ssh or MySQL inside a request (shared box, swap full, one worker).
 - Labels only, no helper text. Works on a phone. Behind the existing login.
+
+## Phase 2 and 3 (owner said yes, 2026-12-23: controls, films page, "a respectable dashboard")
+### US-005 Controls
+- WHEN the user pauses a queue THE SYSTEM SHALL stop its next runs until resumed, and show it paused.
+- WHEN the user moves a series, lesson or film to the front THE SYSTEM SHALL publish it next in that queue.
+- WHEN the user skips an item THE SYSTEM SHALL take it out of the queue, keep its file, and offer undo.
+- WHEN the user retries a failed lesson THE SYSTEM SHALL ask to confirm (a copy may already be on the channel).
+- THE SYSTEM SHALL let the user choose 1, 2 or 3 films a day. It stays 1 until the user changes it.
+- THE SYSTEM SHALL keep a list of the actions taken, who and when.
+### US-006 Films
+- THE SYSTEM SHALL show all motion films with picture, title, length and source lesson; play them in the page;
+  filter waiting / published / skipped; show views for the published ones.
+### US-007 One look
+- Every page behind the login, and the login itself, SHALL share one design, on phone and desktop.

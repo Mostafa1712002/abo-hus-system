@@ -50,3 +50,30 @@ in no queue (id, title, category; deleted_at is null; matched on youtube_id and 
 ## Approaches considered
 Extend this dashboard (chosen: login, DB and nav exist) / a Filament page on the site (other database,
 other app) / a new app (login and hosting again).
+
+# Phase 2 and 3
+
+## Data (all additive; created by the code when missing, like ensure_shorts_table)
+- `catalog_videos.priority INTEGER NOT NULL DEFAULT 0`. Every reader orders `priority DESC, series_slug, ord, id`
+  (catalog_full_worker, catalog_download_worker, overview); local_feed keeps its slug order and uses
+  `priority DESC, ord, id` inside a slug.
+- `catalog_shorts.priority` exists: motion films are >=1. To the front = max(priority of pending films)+1.
+- `queue_controls(key TEXT PRIMARY KEY, value TEXT, updated_at)`: `paused:catalog`, `paused:lane:<first slug>`,
+  `paused:motion`, `paused:clips`, `paused:downloads` = 1; `motion_per_day` = 1..3.
+- `dashboard_actions(id, at, user_id, action, target, before_json, undone_at)`: undo restores `before_json`,
+  only when the row was not changed since.
+
+## Workers
+`src/controls.py` (sqlite only, no web imports): paused(con, key), per_day(con). Read at the start of each run by
+catalog_full_worker (no --series), local_lane.sh/local_feed, shorts_dispatcher, feed_and_advance.sh.
+A database error while reading a control means "not paused", so a dashboard bug can never stop publishing.
+Films per day: cron has three lines, `--min-priority 1 --limit 1 --slot 1|2|3` (20:00, 14:00, 17:00 UTC);
+a run with slot > motion_per_day exits. A line without --slot behaves as today.
+
+## Web
+POST only, `is_admin`, same-origin check on the Origin header, 303 back. No GET changes anything.
+Ids are looked up in the queue they are said to be in; anything else is 404/409. Playing and pictures go
+through the login, by film id, never by a path from the request.
+
+## Views
+Snapshot asks videos.list (key in config.json, 50 ids a call) for the published films and the last 60 days of lessons.
