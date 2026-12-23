@@ -317,8 +317,7 @@ def post_one_short(cfg: Config, youtube, con: sqlite3.Connection, row,
     short_title = raw_title[:90].rstrip()
 
     description_parts = [
-        f"شاهد المحاضرة كاملة: {parent_url}",
-        "",
+        *([f"شاهد المحاضرة كاملة: {parent_url}", ""] if parent_url else []),
         clip_desc,
         "",
         f"قناة {channel_name} — {speaker}",
@@ -351,15 +350,16 @@ def post_one_short(cfg: Config, youtube, con: sqlite3.Connection, row,
     log.info("✓ YouTube Short #%s: %s", idx, short_id)
 
     # link short to main (description chip already set; add owner comment)
-    try:
-        link_result = P.link_short_to_main(
-            youtube, short_id=short_id, main_id=parent_yt_id, add_comment=True,
-        )
-        log.info("✓ link_short_to_main #%s: desc_updated=%s comment=%s", idx,
-                 link_result.get("description_updated"),
-                 "yes" if link_result.get("comment_id") else "no")
-    except Exception as e:
-        log.warning("link short to main #%s failed: %s", idx, e)
+    if parent_yt_id:
+        try:
+            link_result = P.link_short_to_main(
+                youtube, short_id=short_id, main_id=parent_yt_id, add_comment=True,
+            )
+            log.info("✓ link_short_to_main #%s: desc_updated=%s comment=%s", idx,
+                     link_result.get("description_updated"),
+                     "yes" if link_result.get("comment_id") else "no")
+        except Exception as e:
+            log.warning("link short to main #%s failed: %s", idx, e)
 
     # custom short thumbnail (logo only, no text)
     try:
@@ -370,12 +370,16 @@ def post_one_short(cfg: Config, youtube, con: sqlite3.Connection, row,
             lp = Path(logo_path)
             if not lp.is_absolute():
                 logo_path = str(cfg.project_root / lp)
-        short_thumb_path = Path(short_path).with_suffix(".jpg")
-        P.make_short_thumbnail(
-            short_video_path=short_path,
-            output_path=short_thumb_path,
-            logo_path=logo_path,
-        )
+        own = Path(row["thumb_path"] or "")
+        if (row["priority"] or 0) >= 1 and own.is_file():     # a hand-made film comes with its picture
+            short_thumb_path = own
+        else:
+            short_thumb_path = Path(short_path).with_suffix(".jpg")
+            P.make_short_thumbnail(
+                short_video_path=short_path,
+                output_path=short_thumb_path,
+                logo_path=logo_path,
+            )
         set_thumbnail(youtube, short_id, short_thumb_path)
         log.info("✓ short thumbnail #%s uploaded", idx)
     except Exception as e:
