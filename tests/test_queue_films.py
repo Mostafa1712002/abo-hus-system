@@ -22,7 +22,7 @@ def test_only_whole_files_once_with_their_lecture(tmp_path):
     assert (counts["no file"], counts["known"], counts["no lecture"]) == (1, 1, 1)
 
 
-def _post(monkeypatch, tmp_path, **row):
+def _post(monkeypatch, tmp_path, con=None, **row):
     seen = {}
     mp4 = tmp_path / "f.mp4"
     mp4.write_bytes(b"x")
@@ -35,9 +35,9 @@ def _post(monkeypatch, tmp_path, **row):
         if hasattr(P, name):
             monkeypatch.setattr(P, name, lambda *a, **k: None)
     base = {"mp4_path": str(mp4), "thumb_path": "", "series": "", "parent_url": "", "parent_yt_id": "", "next_teaser": "",
-            "clip_index": 0, "title": "t", "description": "d", "tags_json": "[]", "priority": 1, "id": 1}
+            "clip_index": 0, "title": "t", "description": "d", "tags_json": "[]", "priority": 1, "id": 1, "parent_catalog_id": None}
     cfg = type("C", (), {"youtube": {}, "channel_branding": {}, "thumbnail": {}, "project_root": tmp_path})()
-    D.post_one_short(cfg, None, None, {**base, **row}, ig_allowed=False)
+    D.post_one_short(cfg, None, con, {**base, **row}, ig_allowed=False)
     return seen
 
 
@@ -52,3 +52,11 @@ def test_film_uses_its_own_picture_and_no_empty_link(monkeypatch, tmp_path):
 def test_clip_still_gets_the_made_picture_and_the_link(monkeypatch, tmp_path):
     seen = _post(monkeypatch, tmp_path, priority=0, parent_yt_id="M", parent_url="https://youtu.be/M")
     assert seen["made"] and seen["linked"] == "M" and "https://youtu.be/M" in seen["description"]
+
+
+def test_lecture_published_after_the_film_was_queued(monkeypatch, tmp_path):
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE catalog_videos (id INTEGER, reupload_yt_id TEXT, process_status TEXT)")
+    con.execute("INSERT INTO catalog_videos VALUES (7,'LATE','uploaded'), (8,'','pending')")
+    assert _post(monkeypatch, tmp_path, con, parent_catalog_id=7)["linked"] == "LATE"
+    assert "linked" not in _post(monkeypatch, tmp_path, con, parent_catalog_id=8)

@@ -295,6 +295,11 @@ def post_one_short(cfg: Config, youtube, con: sqlite3.Connection, row,
     series = (row["series"] or "").strip()
     parent_url = (row["parent_url"] or "").strip()
     parent_yt_id = (row["parent_yt_id"] or "").strip()
+    if not parent_yt_id and row["parent_catalog_id"]:     # the lecture may have been published after the film was queued
+        lesson = con.execute("SELECT reupload_yt_id FROM catalog_videos WHERE id=? AND process_status='uploaded'",
+                             (row["parent_catalog_id"],)).fetchone()
+        if lesson and lesson[0]:
+            parent_yt_id, parent_url = lesson[0], f"https://youtu.be/{lesson[0]}"
     next_teaser = (row["next_teaser"] or "").strip()
     idx = row["clip_index"]
 
