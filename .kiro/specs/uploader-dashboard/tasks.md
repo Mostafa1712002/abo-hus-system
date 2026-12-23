@@ -14,7 +14,7 @@
 - [x] 2.1 `src/controls.py`, priority column, workers obey pause / order / films per day
 - [x] 2.2 Buttons: pause, to the front, skip, retry, films per day, undo, list of actions
 - [x] 2.3 Tests: each worker obeys; undo; not admin, cross-origin and wrong-queue requests refused
-- [ ] 2.4 Deploy, try each control on live and put it back
+- [x] 2.4 Deploy, try each control on live and put it back
 
 ## Phase 3: films and one look
 - [x] 3.1 Films page: play, filter, views
