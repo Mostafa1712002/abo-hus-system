@@ -34,7 +34,9 @@ static/dash.css, static/inventory.js
 7 * * * * cd /opt/abuhafs/youtube-auto-uploader && venv/bin/python scripts/dashboard_snapshot.py >> logs/dashboard_snapshot.log 2>&1
 ```
 
-- تعمل بنفس مستخدم خدمة اللوحة، لأن الملف لا يقرؤه غيره ومجموعته، وتحتاج `crontab -l` لنفس الجدول ودخول MySQL إلى `abuhafs_info`.
+- تعمل بالمستخدم صاحب crontab القوائم، ويحتاج دخول MySQL إلى `abuhafs_info`.
+- الملف بصلاحية 0640. راجع `systemctl show abuhafs-dashboard -p User -p Group`؛ إن كانت الخدمة بمستخدم آخر فأنشئ المجلد مرة واحدة ليرث كل ملف جديد مجموعتها:
+  `install -d -m 2750 -g <مجموعة الخدمة> data/dashboard`
 - إذا فشل مصدر بقيت آخر قيمة له، وسُجّل نوع الخطأ في `errors` وظهر تنبيه في الرئيسية.
 - لا يُحفظ من crontab إلا: متوقف أم لا، حقول الموعد الخمسة، اسم السكربت، سلاسل القائمة، `--limit`، `--min-priority`. سطر الأمر نفسه ونص الأخطاء لا يُحفظان لأنهما قد يحملان مفاتيح.
 - السجلات وcrontab بتوقيت UTC، والعرض بتوقيت القاهرة.

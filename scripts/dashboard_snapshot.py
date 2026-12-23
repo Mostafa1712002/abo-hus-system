@@ -110,7 +110,7 @@ def folder_sizes(root):
     if not dirs:
         return {}
     # du exits 1 when a temp file disappears while it counts; the sizes are still right
-    out = run(["nice", "-n", "19", "du", "-s", "--apparent-size", "--block-size=1", *dirs], 40, check=False)
+    out = run(["nice", "-n", "19", "du", "-s", "--apparent-size", "--block-size=1", *dirs], 30, check=False)
     if not out:
         raise RuntimeError("du printed nothing")
     return {Path(path).name: int(size) for size, path in (l.split("\t", 1) for l in out.splitlines())}
