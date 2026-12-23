@@ -1,18 +1,21 @@
 """The dashboard's buttons: what they write, who may press them, and what undo does."""
 import json
+import sqlite3
 
 import pytest
 from conftest import make_video, new_schema
 from test_overview import NOW, SNAP, catalog, client  # noqa: F401  (fixtures)
 
-from src import overview
+from src import actions, overview
 
 SITE = [{"id": f"site-{n}", "src_id": str(n), "cat_id": "5", "category": "سلسلة جديدة", "slug": "new-series",
          "ord": "0", "duration": "60", "thumb": "", "title": f"الدرس {n}"} for n in (2, 1)]
 SITE += [{"id": "video-1", "src_id": "3", "cat_id": "5", "category": "سلسلة جديدة", "slug": "new-series", "ord": "0",
           "duration": "", "thumb": "", "title": "queued since the snapshot"},
          {"id": "ours", "src_id": "4", "cat_id": "6", "category": "aa-general", "slug": "aa-general", "ord": "0",
-          "duration": "", "thumb": "", "title": "درس 5"}]
+          "duration": "", "thumb": "", "title": "درس 5"},
+         {"id": "our-copy", "src_id": "5", "cat_id": "5", "category": "سلسلة جديدة", "slug": "new-series", "ord": "0",
+          "duration": "", "thumb": "", "title": "already our own upload"}]
 
 
 @pytest.fixture
@@ -196,6 +199,15 @@ def test_buttons_reach_the_workers(web, run):
     assert run("download") == []
 
 
+def test_button_while_a_worker_writes(web, monkeypatch):
+    connect = sqlite3.connect
+    monkeypatch.setattr(actions.sqlite3, "connect", lambda *a, **k: connect(*a, **{**k, "timeout": 0}))
+    web.db.execute("BEGIN IMMEDIATE")
+    assert web("/do/pause", place="catalog").status_code == 503
+    web.db.rollback()
+    assert web("/do/pause", place="catalog").status_code == 303
+
+
 def test_pressing_twice_is_one_action(web):
     for _ in range(2):
         assert web("/do/pause", place="catalog").status_code == 303
@@ -205,6 +217,8 @@ def test_pressing_twice_is_one_action(web):
 
 
 def test_add_site_videos(web):
+    web.db.execute("UPDATE catalog_videos SET reupload_yt_id='our-copy' WHERE id=9")
+    web.db.commit()
     before = rows(web.db)
     page = web.client.get("/inventory").text
     assert page.count('action="/do/add"') == 3 and "موجود في السلسلة" in page
@@ -215,7 +229,7 @@ def test_add_site_videos(web):
         "id": 13, "src_id": 1, "youtube_id": "site-1", "youtube_url": "https://www.youtube.com/watch?v=site-1",
         "title": "الدرس 1", "cat_id": 5, "series": "سلسلة جديدة", "series_slug": "new-series", "ord": 0, "duration": 60,
         "download_status": "pending", "process_status": "pending", "priority": 0}
-    for twice in ({"item": "site-1"}, {"value": "سلسلة جديدة"}, {"item": "video-1"}, {"item": "ours"}, {}):
+    for twice in ({"item": "site-1"}, {"value": "سلسلة جديدة"}, {"item": "video-1"}, {"item": "our-copy"}, {"item": "ours"}, {}):
         assert web("/do/add", **twice).status_code == 404, twice
     web("/undo", item=1)
     assert rows(web.db).keys() == before.keys()

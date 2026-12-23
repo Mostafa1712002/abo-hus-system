@@ -34,7 +34,10 @@ def _write():
     con = sqlite3.connect(overview.DATA_DIR / "abuhafs.db", timeout=15, isolation_level=None)
     con.row_factory = sqlite3.Row
     try:
-        con.execute("BEGIN IMMEDIATE")
+        try:
+            con.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError:      # a worker is writing: the dispatcher holds it while it reviews
+            raise Refused(503, "النشر يعمل الآن، حاول بعد دقائق")
         _ensure(con)
         yield con
         con.execute("COMMIT")
