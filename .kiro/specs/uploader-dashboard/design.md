@@ -32,8 +32,9 @@ Slots are parsed from `crontab -l` text saved in the snapshot, never typed into 
 lanes also pick `downloaded` rows of the same series, so a simulated run marks rows as taken, slot by slot.
 
 ## Snapshot fields
-generated_at, crontab lines (ours only), disk, folder sizes (`/opt/abuhafs/*`), pending clip files present,
-download runs per day ok/fail, videos failing repeatedly (id, title, reason, count), last good download,
+generated_at, errors (kind of failure only), queue slots (paused, five schedule fields, script, lane slugs, limit,
+min priority; never the command line, it can carry keys), disk, folder sizes (`/opt/abuhafs/*`), pending clip files present,
+videos failing repeatedly (id, count since the last success, short reason),
 uploads per day from "DONE" lines in catalog_full.log + local_lanes.log (unique by source id), site videos
 in no queue (id, title, category; deleted_at is null; matched on youtube_id and reupload_yt_id).
 
@@ -41,6 +42,9 @@ in no queue (id, title, category; deleted_at is null; matched on youtube_id and 
 - `download_error` holds success JSON on uploaded rows: show it only for failed/skipped.
 - `ord` is 0 on many rows: never infer a missing lesson from ord.
 - feed_and_advance.sh resets failed to pending: download health comes from the log only.
+- catalog_download.log has no timestamps: the last good download comes from `downloaded_at`
+  (download_quality != 'local'), and failures cannot be put on a day.
+- A row that failed while publishing is downloaded + failed: it counts as ready, but no worker takes it.
 - tarweig cold storage is retired; do not show or contact it.
 
 ## Approaches considered

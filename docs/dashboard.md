@@ -1,177 +1,86 @@
-# لوحة التحكم — Dashboard
+# لوحة التحكم
 
-لوحة مراقبة محلية للـ pipeline (YouTube + Facebook + Instagram + Telegram).
-مبنية بـ FastAPI + Jinja2 + HTMX + Tailwind CDN.
+صفحات للقراءة فقط عن الرفع: ما يُنشر بعد قليل، وما عندنا وما ينقصنا، والمساحة، وما هو متوقف.
+FastAPI + Jinja2 خلف تسجيل الدخول، على <https://abuhafs.7erfa-system.com>. الخدمة: `abuhafs-dashboard`.
 
-## التشغيل
+## الصفحات
 
-```cmd
-dashboard.bat
-```
+| المسار | المحتوى |
+|---|---|
+| `/` | التنبيهات، أعداد الدروس، النشر القادم، المنشور يوميًّا (14 يومًا)، المساحة |
+| `/queue` | مواعيد الـ 24 ساعة القادمة، ثم كل قائمة وما فيها بالترتيب |
+| `/inventory` | كل السلاسل مع بحث وتصفية بالحالة (`?state=ready`)، وفيديوهات الموقع التي ليست في أي قائمة |
+| `/inventory/{slug}` | دروس السلسلة بحالتها ورابطها |
+| `/catalog` | يحوّل إلى `/inventory`؛ و`/api/catalog` باقٍ كما هو |
+| `/series` `/video/{id}` `/media` `/logs` | الصفحات القديمة، لم تتغير |
 
-ثم افتح: <http://127.0.0.1:8000/>
-
-السكربت يقوم بـ:
-
-1. تفعيل `venv`
-2. تشغيل `uvicorn src.dashboard_app:app --reload --host 127.0.0.1 --port 8000`
-
-## البنية
+## الملفات
 
 ```
-src/dashboard_app.py        # تطبيق FastAPI
-templates/dashboard.html    # القالب الرئيسي (RTL, Tailwind, HTMX)
-static/                     # ملفات ثابتة (logo.png ...)
-dashboard.bat               # مُشغّل
+src/overview.py                دوال الحساب: الحالات، ترتيب القوائم، المواعيد، التنبيهات
+src/dashboard_app.py           المسارات فقط
+scripts/dashboard_snapshot.py  يجمع كل ساعة ما لا يصح جمعه أثناء فتح الصفحة
+data/dashboard/snapshot.json   ناتجه (الصلاحية 0640)
+data/dashboard/pc.json         اختياري: {"at", "films_ready", "films_made", "gb", "target"}
+templates/_layout.html, overview.html, queue.html, inventory.html, inventory_series.html
+static/dash.css, static/inventory.js
 ```
 
-البيانات تُقرأ مباشرة من `output/pending.json` عبر `PendingTracker`،
-وعرض المكتبة من `src/wave_planner.py` (يقرأ مسار `paths.videos_input`
-من `config.json`)، والسجلات من `logs/process_check.log` و `logs/uploader.log`.
+قاعدة البيانات تُفتح للقراءة فقط (`mode=ro`). لا يعمل `du` ولا MySQL ولا قراءة السجلات داخل الطلب.
 
-## المسارات (Routes)
+## اللقطة الدورية
 
-### HTML
-| Route | الوصف |
-|-------|-------|
-| `GET /` | الواجهة الرئيسية |
+```cron
+7 * * * * cd /opt/abuhafs/youtube-auto-uploader && venv/bin/python scripts/dashboard_snapshot.py >> logs/dashboard_snapshot.log 2>&1
+```
 
-### API JSON
-| Route | الوصف |
-|-------|-------|
-| `GET /api/stats` | إحصائيات: pending, processing, completed, failed, today_completed |
-| `GET /api/videos?status=&series=&limit=` | كل الفيديوهات مع روابط المنصات |
-| `GET /api/video/{video_id}` | تفاصيل فيديو واحد + روابط |
-| `GET /api/recent?limit=20` | آخر المكتمل/الفاشل |
-| `GET /api/library` | تقسيم الموجات (Wave 3/2/1) |
-| `GET /api/logs?n=200` | آخر N سطر من ملفي السجل |
-| `POST /api/retry/{video_id}` | إعادة محاولة لفيديو فاشل (status -> uploaded) |
-| `GET /api/docs` | OpenAPI Swagger UI |
+- تعمل بنفس مستخدم خدمة اللوحة، لأن الملف لا يقرؤه غيره ومجموعته، وتحتاج `crontab -l` لنفس الجدول ودخول MySQL إلى `abuhafs_info`.
+- إذا فشل مصدر بقيت آخر قيمة له، وسُجّل نوع الخطأ في `errors` وظهر تنبيه في الرئيسية.
+- لا يُحفظ من crontab إلا: متوقف أم لا، حقول الموعد الخمسة، اسم السكربت، سلاسل القائمة، `--limit`، `--min-priority`. سطر الأمر نفسه ونص الأخطاء لا يُحفظان لأنهما قد يحملان مفاتيح.
+- السجلات وcrontab بتوقيت UTC، والعرض بتوقيت القاهرة.
 
-### HTMX Partials (تُستخدم داخليًا فقط)
-- `/partials/stats` (تحديث كل 15ث)
-- `/partials/library` (تحديث كل 60ث)
-- `/partials/active` (تحديث كل 15ث)
-- `/partials/recent` (تحديث كل 15ث)
-- `/partials/failed` (تحديث كل 30ث)
-- `/partials/logs?n=100` (تحديث كل 5ث)
+## الحالات
 
-## أقسام الواجهة
+كل صف في `catalog_videos` له حالة واحدة، ومجموعها يساوي عدد الصفوف.
 
-1. **رأس** — اسم القناة + ساعة حية.
-2. **بطاقات الإحصائيات** — في الانتظار / قيد المعالجة / مكتمل اليوم / فاشل.
-3. **نظرة عامة على المكتبة** — جدول لكل موجة: عدد السلاسل، عدد الفيديوهات،
-   تم رفعها، الباقي، شريط تقدّم.
-4. **قائمة الانتظار النشطة** — الفيديوهات التي حالتها
-   `uploaded | captions_ready | processing` مع عداد محاولات الترجمة.
-5. **آخر الفيديوهات (٢٠)** — جدول بالعنوان، السلسلة، الحالة، الوقت،
-   وروابط للمنصات (YT, SH, FB, IG, TG).
-6. **الفاشلة** — تظهر إن وُجدت، مع زر "إعادة المحاولة" يستدعي
-   `POST /api/retry/{video_id}`.
-7. **السجل المباشر** — مربعا monospace لـ `process_check.log` و
-   `uploader.log` (آخر 100 سطر).
+| الحالة | الشرط |
+|---|---|
+| منشور | `process_status='uploaded'` |
+| مستبعد | `process_status='skipped'` |
+| جاهز للنشر | غير ذلك و`download_status='downloaded'` |
+| في الأرشيف | غير ذلك و`download_status='local'` |
+| على القناة المصدر فقط | الباقي |
 
-## التوسيع
+الدرس الذي فشل نشره يُعد «جاهزًا» لأن ملفه موجود، لكن لا تأخذه أي قائمة حتى ترجع حالته إلى `pending`، ولذلك يظهر في التنبيهات.
 
-- **سياسات حالة جديدة**: عدّل `STATUS_LABEL_AR` في `dashboard_app.py`.
-- **روابط منصات**: عدّل `_video_links()` و `_platform_links_html()`.
-- **تحديثات أسرع/أبطأ**: غيّر القيمة في `hx-trigger="every Xs"` داخل
-  `templates/dashboard.html`.
-- **زيادة اللوقات المعروضة**: غيّر `?n=100` في `hx-get` للسجل.
+## القوائم
 
-## النشر إلى `abuhafs.7erfa-system.com` (مرجعي — خارج النطاق الحالي)
+تُقرأ من crontab: السطر الذي يبدأ بـ `#PAUSED` قائمة متوقفة، والسطر المعلَّق بـ `#` فقط يُهمل.
+ترتيب العناصر هو ترتيب السكربتات نفسها، و`tests/test_overview.py` يشغّل `local_feed.py` واستعلامات السكربتات ويقارن.
+إذا تغيّر الاختيار في `catalog_full_worker.py` أو `local_feed.py` أو `shorts_dispatcher.py` فعدّل `overview.queue_rows`.
 
-> **ملاحظة:** هذه اللوحة الآن **بدون مصادقة**. قبل النشر يجب إضافة
-> طبقة auth (Basic auth خلف nginx، أو OAuth، أو مفتاح مشترك).
+المواعيد لا تتوقع ما سيُحمَّل لاحقًا: الموعد الذي لا يوجد له ملف جاهز الآن يظهر «لا يوجد جاهز» ولو كان التحميل سيملؤه قبل وقته.
 
-### تشغيل عبر gunicorn + uvicorn worker
+## التنبيهات
+
+| التنبيه | الحد |
+|---|---|
+| فيديو واقف في التحميل | 3 مرات فشل متتالية (`STUCK_AFTER`) |
+| فيديو فشل نشره | `process_status='failed'` |
+| قوائم فارغة | قائمة أرشيف أو موشن تعمل ولا شيء فيها |
+| الدروس الجاهزة قليلة | أقل من 3 (`LOW_READY`) |
+| المساحة الفارغة | أقل من 20 ج.ب (`LOW_DISK`) |
+| البيانات قديمة | أكثر من 3 ساعات (`STALE_AFTER`) |
+| مقطع بلا ملف | ملف مقطع الموشن غير موجود |
+
+## التشغيل محليًّا
+
+ضع نسخة من قاعدة البيانات في `data/abuhafs.db`، ثم:
 
 ```bash
-pip install gunicorn uvicorn[standard]
-gunicorn src.dashboard_app:app \
-  -k uvicorn.workers.UvicornWorker \
-  -w 2 \
-  -b 127.0.0.1:8000 \
-  --access-logfile - \
-  --error-logfile -
+python scripts/dashboard_snapshot.py --logs DIR --crontab crontab.txt --site site_videos.tsv --root DIR
+uvicorn src.dashboard_app:app --port 8000
+pytest tests/test_overview.py
 ```
 
-### مقتطف systemd
-
-```ini
-# /etc/systemd/system/abuhafs-dashboard.service
-[Unit]
-Description=Abuhafs Pipeline Dashboard
-After=network.target
-
-[Service]
-Type=simple
-User=abuhafs
-WorkingDirectory=/srv/abuhafs/youtube-auto-uploader
-Environment="PATH=/srv/abuhafs/youtube-auto-uploader/venv/bin"
-ExecStart=/srv/abuhafs/youtube-auto-uploader/venv/bin/gunicorn \
-  src.dashboard_app:app -k uvicorn.workers.UvicornWorker \
-  -w 2 -b 127.0.0.1:8000
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### مقتطف nginx
-
-```nginx
-server {
-    listen 443 ssl http2;
-    server_name abuhafs.7erfa-system.com;
-
-    # ssl_certificate ... ;
-    # ssl_certificate_key ... ;
-
-    # Basic auth (مؤقت لحين تركيب OAuth)
-    auth_basic           "Abuhafs Dashboard";
-    auth_basic_user_file /etc/nginx/.htpasswd-abuhafs;
-
-    location / {
-        proxy_pass         http://127.0.0.1:8000;
-        proxy_http_version 1.1;
-        proxy_set_header   Host              $host;
-        proxy_set_header   X-Real-IP         $remote_addr;
-        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header   X-Forwarded-Proto $scheme;
-
-        # SSE/HTMX-friendly
-        proxy_buffering off;
-        proxy_read_timeout 60s;
-    }
-
-    location /static/ {
-        alias /srv/abuhafs/youtube-auto-uploader/static/;
-        expires 7d;
-        access_log off;
-    }
-}
-
-server {
-    listen 80;
-    server_name abuhafs.7erfa-system.com;
-    return 301 https://$host$request_uri;
-}
-```
-
-### htpasswd سريع
-
-```bash
-sudo apt-get install apache2-utils
-sudo htpasswd -c /etc/nginx/.htpasswd-abuhafs admin
-```
-
-## الملاحظات
-
-- اللوحة **للقراءة فقط** عدا `POST /api/retry/{video_id}` (يعيد فيديوًا فاشلًا
-  لحالة `uploaded` ليلتقطه الـ pipeline من جديد).
-- ملفات السجل تُقرأ بنمط tail آمن (deque) — لا تُغلق المتعقبين الذين
-  يكتبون عليها. لكن على Windows لو الملف مفتوح للكتابة بأقفال حصرية فقد
-  ترى محتوى متأخرًا قليلاً، وهذا مقبول لشاشة مراقبة.
-- التحديث المباشر يعتمد على HTMX polling (5–60ث حسب القسم). لا توجد WebSockets
-  للحفاظ على البساطة.
+إنشاء مستخدم للدخول: `docs/auth-and-database.md`.
