@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from src import controls  # noqa: E402
 
 ROOT = Path("/opt/abuhafs/youtube-auto-uploader")
 DB = ROOT / "data" / "abuhafs.db"
@@ -96,7 +98,7 @@ def main() -> None:
     if args.series:
         q += " AND series_slug=?"
         params.append(args.series)
-    q += " ORDER BY series_slug, ord, id"
+    q += f" ORDER BY {controls.by_priority(con)}series_slug, ord, id"
     if args.limit:
         q += f" LIMIT {args.limit}"
     rows = cur.execute(q, params).fetchall()

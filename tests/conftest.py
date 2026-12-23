@@ -63,6 +63,54 @@ def db(tmp_path):
     con.close()
 
 
+def new_schema(con):
+    """What the dashboard adds to the database with its first control."""
+    con.execute("ALTER TABLE catalog_videos ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+    con.execute("CREATE TABLE queue_controls (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)")
+    con.commit()
+
+
+def put(con, key, value="1"):
+    con.execute("INSERT OR REPLACE INTO queue_controls (key, value) VALUES (?,?)", (key, value))
+    con.commit()
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path, capsys):
+    """run("full", flags) -> what that worker's real main() took. Publishing and downloading are fakes."""
+    import catalog_download_worker as download
+    import catalog_full_worker as full
+    import local_feed as feed
+    import shorts_dispatcher as shorts
+    took = []
+    for module in (download, full, feed, shorts):
+        monkeypatch.setattr(module, "DB", tmp_path / "abuhafs.db")
+    monkeypatch.setattr(feed, "WORKSPACE", tmp_path / "ws")
+    monkeypatch.setattr(feed, "loader_download", lambda yt, dest: dest.write_bytes(b"x") and {"bytes": 1})
+    monkeypatch.setattr(download, "WORKSPACE", tmp_path / "ws")
+    monkeypatch.setattr(download, "loader_download", lambda yt, out, fmt: took.append(yt) or {"bytes": 1})
+    monkeypatch.setattr(download, "free_gb", lambda p: 99)
+    monkeypatch.setattr(download.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(full, "Config", lambda *_: FakeCfg(tmp_path))
+    monkeypatch.setattr(full, "GeminiGenerator", lambda **_: None)
+    monkeypatch.setattr(full, "get_youtube_service", lambda *_: None)
+    monkeypatch.setattr(full, "process_video", lambda c, y, g, r, **k: took.append(r["id"]) or {"main_id": f"new-{r['id']}"})
+    monkeypatch.setattr(shorts, "Config", lambda *_: FakeCfg(tmp_path))
+    monkeypatch.setattr(shorts, "review_short", lambda r: {"verdict": "ready", "score": 9.9})
+    monkeypatch.setattr(shorts, "get_youtube_service", lambda *_: None)
+    monkeypatch.setattr(shorts, "run_queue", lambda c, y, con, rows, **k:
+                        took.extend(r["id"] for r in rows) or (0, 0, 0, 0))
+    modules = {"full": full, "download": download, "shorts": shorts, "feed": feed}
+
+    def go(name, *flags):
+        took.clear()
+        capsys.readouterr()
+        monkeypatch.setattr(sys, "argv", [name, *flags])
+        modules[name].main()
+        return capsys.readouterr().out.strip() if name == "feed" else list(took)
+    return go
+
+
 def make_video(path: Path, seconds: float = 10, size: str = "640x360") -> Path:
     """Small real test video (colour bars + tone) made locally with ffmpeg."""
     subprocess.run(

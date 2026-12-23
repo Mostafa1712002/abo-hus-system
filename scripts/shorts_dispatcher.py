@@ -57,6 +57,7 @@ try:
 except Exception:
     pass
 
+from src import controls
 from src.config import Config
 from src import pipeline as P  # reuse _publish_* / _build_* / link_short_to_main
 from src.youtube_uploader import (
@@ -432,6 +433,8 @@ def main() -> None:
                     help="only this pending short (first supervised cut-on-post run)")
     ap.add_argument("--min-priority", type=int, default=0,
                     help="only shorts with at least this priority (1 = hand-made clips only)")
+    ap.add_argument("--slot", type=int, default=0,
+                    help="which of the day's film runs this is; it exits when the dashboard asks for fewer")
     ap.add_argument("--dry-run", action="store_true",
                     help="list what WOULD be posted (incl. IG-cap decision), no posting")
     args = ap.parse_args()
@@ -441,6 +444,16 @@ def main() -> None:
     con = sqlite3.connect(str(DB))
     con.row_factory = sqlite3.Row
     ensure_shorts_table(con)
+    if args.slot > controls.per_day(con):
+        print(f"slot {args.slot} is off: {controls.per_day(con)} a day")
+        con.close()
+        return
+    films_paused = not args.short_id and controls.paused(con, "motion")
+    cuts_paused = not args.short_id and controls.paused(con, "clips")
+    if films_paused if args.min_priority > 0 else cuts_paused:
+        print("paused on the dashboard")
+        con.close()
+        return
 
     # Review a pool, then post the best of it. Posting the oldest N unseen was how a clip
     # with captions that do not match its audio went out like any other.
@@ -450,6 +463,8 @@ def main() -> None:
         (args.min_priority,)).fetchall()
     if args.short_id:
         pending = [r for r in pending if r["id"] == args.short_id]
+    if films_paused:      # the automatic run takes hand-made clips first: leave them while they are paused
+        pending = [r for r in pending if not r["priority"]]
     pool_n = int(args.limit) * POOL_FACTOR
     pool = [r for r in pending if not _is_cut_on_post(r)][:pool_n]
     # cut-on-post rows have no file to review yet: they are reviewed right after the cut.

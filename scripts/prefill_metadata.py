@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, "/opt/abuhafs/youtube-auto-uploader/scripts")
 import catalog_full_worker as W  # noqa: E402  (sets sys.path for src.*)
-from src import claude_model  # noqa: E402
+from src import claude_model, controls  # noqa: E402
 from src.claude_model import ClaudeModel  # noqa: E402
 
 log = W.log
@@ -37,7 +37,7 @@ def main() -> None:
     rows = con.execute(
         "SELECT youtube_id FROM catalog_videos WHERE process_status='pending' "
         "ORDER BY CASE download_status WHEN 'downloaded' THEN 0 WHEN 'local' THEN 1 "
-        "WHEN 'source' THEN 2 ELSE 3 END, series_slug, ord, id").fetchall()
+        f"WHEN 'source' THEN 2 ELSE 3 END, {controls.by_priority(con)}series_slug, ord, id").fetchall()
     con.close()
 
     done = 0

@@ -58,6 +58,7 @@ except Exception:
     pass
 
 # ---- live pipeline + helpers (reused verbatim) ----------------------------
+from src import controls
 from src.config import Config
 from src.ai_generator import (GeminiGenerator, metadata_to_dict, VideoMetadata, Chapter,
                               ImportantClip, TelegramQuote)
@@ -864,6 +865,13 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
+    con = sqlite3.connect(str(DB))
+    con.row_factory = sqlite3.Row
+    if not args.series and controls.paused(con, "catalog"):    # a lane run (--series) has its own pause
+        print("paused on the dashboard")
+        con.close()
+        return
+
     cfg = Config(str(ROOT / "config.json"))
     rotation_keys = cfg.get("gemini_api_keys_rotation") or []
     gemini = GeminiGenerator(
@@ -871,8 +879,6 @@ def main() -> None:
         api_keys=rotation_keys if rotation_keys else None,
     )
 
-    con = sqlite3.connect(str(DB))
-    con.row_factory = sqlite3.Row
     cur = con.cursor()
     ensure_shorts_table(con)  # catalog_shorts queue (Part A)
 
@@ -882,7 +888,7 @@ def main() -> None:
     if args.series:
         q += " AND series_slug=?"
         p.append(args.series)
-    q += " ORDER BY series_slug, ord, id"
+    q += f" ORDER BY {controls.by_priority(con)}series_slug, ord, id"
     if args.limit:
         q += f" LIMIT {int(args.limit)}"
     rows = cur.execute(q, p).fetchall()
