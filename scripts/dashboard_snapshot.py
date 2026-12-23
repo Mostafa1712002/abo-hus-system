@@ -1,7 +1,8 @@
 """Collect what the dashboard must not compute inside a request (du, crontab, MySQL, logs).
 
 Writes data/dashboard/snapshot.json. Every source stands alone: when one fails, the last
-value of its field is kept and the failure is written to "errors".
+value of its field is kept and "errors" gets the kind of failure. The file never holds a
+command line, a log line or error output: those can carry keys.
 
 Cron (hourly, from the repo root): 7 * * * *
 Local run on copied data:
@@ -14,26 +15,26 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 REPO = Path(__file__).resolve().parent.parent
-CAIRO = ZoneInfo("Africa/Cairo")
+sys.path.insert(0, str(REPO))
+from src.overview import CAIRO, reason_text  # noqa: E402
+
 UPLOAD_LOGS = ("catalog_full.log", "local_lanes.log")
 QUEUE_SCRIPTS = ("catalog_full_worker.py", "local_lane.sh", "shorts_dispatcher.py", "feed_and_advance.sh")
 SITE_SQL = ("SELECT v.video_id, IFNULL(c.name,''), v.title FROM videos v "
             "LEFT JOIN categories c ON c.id=v.category_id "
             "WHERE v.deleted_at IS NULL AND v.video_id IS NOT NULL")
 
-SECRETS = (
-    (re.compile(r"(?i)\b(\w*(?:token|secret|passw|api_?key)\w*\s*[= ]\s*)[^\s'\"]+"), r"\1***"),
-    (re.compile(r"\b\d{8,}:[\w-]{30,}|\b(?:EAA|AIza|sk-|ghp_|ya29\.)[\w.-]{10,}|(?<=://)[^/\s@]+:[^/\s@]+(?=@)"), "***"),
-)
+CRON = re.compile(r"^(#PAUSED\S*\s+)?((?:[\d*/,-]+\s+){5})(.+)$")
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 DONE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S* .*DONE (\S+) -> \S+")
-DOWNLOAD = re.compile(r"^\s+([✓✗]) (\S+)\s+(.*)")
-LANE_DOWNLOAD = re.compile(r"^feed \S+ ord=\S+ loader\.to (\S+)")
+DOWNLOAD = re.compile(r"^\s+([✓✗]) ([\w-]+)\s+(.*)")
+LANE_DOWNLOAD = re.compile(r"^feed \S+ ord=\S+ loader\.to ([\w-]+)")
 
 
 def run(cmd, timeout, check=True):
@@ -48,14 +49,24 @@ def log_lines(path):
         yield from fh
 
 
-def redact(line):
-    for pattern, replacement in SECRETS:
-        line = pattern.sub(replacement, line)
-    return line
-
-
-def crontab_lines(text):
-    return [redact(line.strip()) for line in text.splitlines() if any(s in line for s in QUEUE_SCRIPTS)]
+def crontab_slots(text):
+    """The queue lines as plain fields. A `# ...` line without PAUSED is an old line, not a queue."""
+    slots = []
+    for line in text.splitlines():
+        m = CRON.match(line.strip())
+        script = m and next((s for s in QUEUE_SCRIPTS if s in m[3]), None)
+        if not script:
+            continue
+        slugs = []
+        if script == "local_lane.sh":
+            for word in m[3].split(script, 1)[1].split():
+                if not SLUG.fullmatch(word):
+                    break
+                slugs.append(word)
+        limit, minimum = (re.search(rf"--{o}[ =](\d+)\b", m[3]) for o in ("limit", "min-priority"))
+        slots.append({"paused": bool(m[1]), "times": m[2].split(), "script": script, "slugs": slugs,
+                      "limit": int(limit[1]) if limit else 1, "min_priority": int(minimum[1]) if minimum else 0})
+    return slots
 
 
 def uploads_per_day(logs):
@@ -75,7 +86,7 @@ def failing_downloads(logs):
     failing = {}
 
     def failed(yt, reason):
-        failing[yt] = {"count": failing.get(yt, {}).get("count", 0) + 1, "reason": reason.strip()[:200]}
+        failing[yt] = {"count": failing.get(yt, {}).get("count", 0) + 1, "reason": reason_text(reason)}
 
     for line in log_lines(logs / "catalog_download.log"):
         m = DOWNLOAD.match(line)
@@ -142,11 +153,11 @@ def main():
     ap.add_argument("--out", type=Path, default=REPO / "data" / "dashboard" / "snapshot.json")
     a = ap.parse_args()
 
-    def crontab():
-        lines = crontab_lines(a.crontab.read_text("utf-8") if a.crontab else run(["crontab", "-l"], 10))
-        if not lines:
+    def slots():
+        found = crontab_slots(a.crontab.read_text("utf-8") if a.crontab else run(["crontab", "-l"], 10))
+        if not found:
             raise ValueError("no queue lines in crontab")
-        return lines
+        return found
 
     def site():
         text = a.site.read_text("utf-8") if a.site else run(
@@ -161,7 +172,7 @@ def main():
         return {"total": d.total, "used": d.used, "free": d.free}
 
     sources = {
-        "crontab": crontab,
+        "slots": slots,
         "disk": disk,
         "folders": lambda: folder_sizes(a.root),
         "uploads_per_day": lambda: uploads_per_day(a.logs),
@@ -170,20 +181,24 @@ def main():
         "site_only": site,
     }
     try:
-        snap = json.loads(a.out.read_text("utf-8"))
+        last = json.loads(a.out.read_text("utf-8"))
     except (OSError, ValueError):
-        snap = {}
+        last = {}
+    snap = {field: last[field] for field in sources if field in last}
     snap["errors"] = {}
     for field, collect in sources.items():
         try:
             snap[field] = collect()
         except Exception as e:
-            snap["errors"][field] = redact(f"{type(e).__name__}: {e}")[:300]
+            snap["errors"][field] = type(e).__name__      # its text can hold the command and its output
     snap["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     a.out.parent.mkdir(parents=True, exist_ok=True)
     tmp = a.out.with_name(a.out.name + ".tmp")
-    tmp.write_text(json.dumps(snap, ensure_ascii=False), "utf-8")
+    tmp.unlink(missing_ok=True)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640), "w", encoding="utf-8") as fh:
+        os.fchmod(fh.fileno(), 0o640)
+        json.dump(snap, fh, ensure_ascii=False)
     os.replace(tmp, a.out)
     for field, error in snap["errors"].items():
         print(f"{snap['generated_at']} {field}: {error}")

@@ -7,8 +7,6 @@ The database is opened read-only. Queue order must stay equal to the workers' ow
 from __future__ import annotations
 
 import json
-import re
-import shlex
 import sqlite3
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -87,35 +85,19 @@ def per_series(videos: list[dict]) -> list[dict]:
 
 
 # --- Queues -----------------------------------------------------------------
-_CRON = re.compile(r"^(#PAUSED\S*\s+)?((?:[\d*/,-]+\s+){5})(.+)$")
+_KINDS = {"catalog_full_worker.py": "catalog", "local_lane.sh": "lane", "feed_and_advance.sh": "downloads"}
 
 
-def parse_queues(crontab: list[str]) -> list[dict]:
-    """Queues in the order they are shown. A plain `# ...` line is an old line, not a paused queue."""
+def parse_queues(slots: list[dict]) -> list[dict]:
+    """Group the snapshot's slots into queues, in the order they are shown."""
     found: dict = {}
-    for line in crontab:
-        m = _CRON.match(line)
-        if not m:
-            continue
-        paused, times, command = bool(m[1]), m[2].split(), m[3]
-        slugs: tuple = ()
-        limit = re.search(r"--limit[ =](\d+)", command)
-        if "local_lane.sh" in command:
-            kind = "lane"
-            slugs = tuple(shlex.split(command.split("local_lane.sh", 1)[1].split(">", 1)[0]))
-        elif "catalog_full_worker.py" in command:
-            kind = "catalog"
-        elif "feed_and_advance.sh" in command:
-            kind = "downloads"
-        elif "shorts_dispatcher.py" in command:
-            minimum = re.search(r"--min-priority[ =](\d+)", command)
-            kind = "motion" if minimum and int(minimum[1]) > 0 else "clips"
-        else:
-            continue
-        q = found.setdefault((kind, slugs), {"kind": kind, "slugs": slugs, "active": [], "paused": True})
-        if not paused:
+    for s in slots:
+        kind = _KINDS.get(s["script"]) or ("motion" if s["min_priority"] > 0 else "clips")
+        key = (kind, tuple(s["slugs"]))
+        q = found.setdefault(key, {"kind": kind, "slugs": key[1], "active": [], "paused": True})
+        if not s["paused"]:
             q["paused"] = False
-            q["active"].append((times, int(limit[1]) if limit else 1))
+            q["active"].append((s["times"], s["limit"]))
     order = ("catalog", "lane", "motion", "clips", "downloads")
     queues = sorted(found.values(), key=lambda q: order.index(q["kind"]))
     names = {"catalog": "الكتالوج العام", "motion": "مقاطع الموشن", "clips": "المقاطع القصيرة",
@@ -225,7 +207,7 @@ def days_left(remaining: int, per_day: dict, now: datetime) -> int | None:
 
 
 # --- Alerts -----------------------------------------------------------------
-_SOURCES = {"crontab": "المواعيد", "disk": "المساحة", "folders": "أحجام المجلدات",
+_SOURCES = {"slots": "المواعيد", "disk": "المساحة", "folders": "أحجام المجلدات",
             "uploads_per_day": "النشر اليومي", "failing": "أخطاء التحميل",
             "missing_clips": "ملفات المقاطع", "site_only": "فيديوهات الموقع"}
 

@@ -1,7 +1,9 @@
 """Dashboard numbers and queue order, checked against the workers' own code and SQL."""
 import ast
 import importlib
+import json
 import sqlite3
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -21,7 +23,8 @@ CRONTAB = [
     "#PAUSED-PILOT 0 */4 * * * /bin/bash -c 'venv/bin/python scripts/shorts_dispatcher.py --limit 1 >> l 2>&1'",
     "*/30 * * * * /usr/bin/flock -n /tmp/cat_dl.lock /bin/bash /opt/x/scripts/feed_and_advance.sh",
 ]
-SNAP = {"crontab": CRONTAB, "generated_at": NOW.isoformat(), "errors": {}, "uploads_per_day": {},
+SLOTS = snapshot.crontab_slots("\n".join(CRONTAB))
+SNAP = {"slots": SLOTS, "generated_at": NOW.isoformat(), "errors": {}, "uploads_per_day": {},
         "failing": {}, "missing_clips": [], "site_only": [], "folders": {}}
 
 
@@ -72,7 +75,7 @@ def test_buckets_put_every_row_in_one_place(catalog):
 
 def test_coming_slots_equal_what_the_workers_take(catalog, tmp_path, monkeypatch, capsys):
     """Replay the day: each slot runs the real lane feeder and the worker's own SELECT."""
-    queues = overview.parse_queues(CRONTAB)
+    queues = overview.parse_queues(SLOTS)
     slots = overview.coming_slots(queues, *overview.read_rows(), NOW)
     assert len(slots) == 9
 
@@ -104,7 +107,7 @@ def test_coming_slots_equal_what_the_workers_take(catalog, tmp_path, monkeypatch
 
 
 def test_downloads_order_equals_the_feeder(catalog):
-    queues = overview.parse_queues(CRONTAB)
+    queues = overview.parse_queues(SLOTS)
     shown = overview.queue_rows(next(q for q in queues if q["kind"] == "downloads"), *overview.read_rows())
     catalog.execute("UPDATE catalog_videos SET download_status='pending' WHERE download_status='failed'")
     sql = worker_sql("catalog_download_worker.py", "SELECT * FROM catalog_videos") + " ORDER BY series_slug, ord, id"
@@ -114,13 +117,13 @@ def test_downloads_order_equals_the_feeder(catalog):
 def test_broken_file_holds_its_lane(catalog):
     catalog.execute("UPDATE catalog_videos SET download_status='broken' WHERE id=8")
     catalog.commit()
-    slots = overview.coming_slots(overview.parse_queues(CRONTAB), *overview.read_rows(), NOW)
+    slots = overview.coming_slots(overview.parse_queues(SLOTS), *overview.read_rows(), NOW)
     assert [s["item"] for s in slots if s["queue"] == "الأرشيف 1"] == [None] * 4
 
 
 def test_alerts(catalog):
     videos, clips = overview.read_rows()
-    queues = overview.parse_queues(CRONTAB)
+    queues = overview.parse_queues(SLOTS)
 
     def lines(**changes):
         return overview.alerts(videos, clips, queues, {**SNAP, **changes}, NOW)
@@ -135,7 +138,7 @@ def test_alerts(catalog):
 
 
 def test_paused_queue_and_cron_times():
-    queues = {q["kind"]: q for q in overview.parse_queues(CRONTAB)}
+    queues = {q["kind"]: q for q in overview.parse_queues(SLOTS)}
     assert queues["clips"]["paused"] and not queues["motion"]["paused"]
     assert overview.slots_per_day(queues["downloads"], NOW) == 48
     sunday = datetime(2026, 12, 27, 8, 0, tzinfo=timezone.utc)
@@ -143,7 +146,7 @@ def test_paused_queue_and_cron_times():
     assert not overview.cron_match("0 8 * * 1-5".split(), sunday)
 
 
-def test_snapshot_logs_and_secrets(tmp_path):
+def test_snapshot_logs(tmp_path):
     (tmp_path / "catalog_full.log").write_bytes(
         b"\xff\xc2\x85 broken\n2026-12-22 22:30:00,1 INFO w: \xe2\x9c\x93 DONE aaa -> bbb (x)\n" * 2)
     (tmp_path / "local_lanes.log").write_text(
@@ -153,22 +156,45 @@ def test_snapshot_logs_and_secrets(tmp_path):
                                                    + "  ✓ ddd   1.0MB  1s  t\n", "utf-8")
     assert snapshot.uploads_per_day(tmp_path) == {"2026-12-23": 1}      # 22:30 UTC is the next day in Cairo
     assert {k: v["count"] for k, v in snapshot.failing_downloads(tmp_path).items()} == {"ccc": 2, "one": 2}
-    secret = "0 1 * * * TG_TOKEN=123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA x --password hunter2 local_lane.sh a"
-    assert "AAAA" not in snapshot.redact(secret) and "hunter2" not in snapshot.redact(secret)
-    assert snapshot.crontab_lines("\n".join(CRONTAB)) == CRONTAB
+
+
+def test_snapshot_holds_no_command_or_secret(tmp_path, monkeypatch):
+    lane = "scripts/local_lane.sh lane-a lane-b --key inlinekey3 >> l"
+    (tmp_path / "cron").write_text(
+        'TOKEN="hush one"\n'
+        f'0 1 * * * TOKEN="hush one" API_KEY=inlinekey2 {lane}\n'
+        '0 2 * * * curl -H "Authorization: hush one" https://u:inlinekey2@x/ && python catalog_full_worker.py --limit 2\n')
+    (tmp_path / "catalog_download.log").write_text("  ✗ ccc  ERROR: --password hush one inlinekey2\n" * 3, "utf-8")
+    (tmp_path / "local_lanes.log").write_text("")
+    out = tmp_path / "snapshot.json"
+    out.write_text('{"crontab": ["TOKEN=inlinekey2"]}')
+
+    def fail(cmd, *a, **k):
+        raise subprocess.CalledProcessError(1, [*cmd, "inlinekey2"], stderr=b"hush one")
+    monkeypatch.setattr(snapshot, "run", fail)
+    monkeypatch.setattr(sys, "argv", ["x", "--out", str(out), "--logs", str(tmp_path), "--db", str(tmp_path / "no.db"),
+                                      "--crontab", str(tmp_path / "cron"), "--root", str(tmp_path)])
+    snapshot.main()
+    text = out.read_text("utf-8")
+    assert not any(word in text for word in ("hush", "inlinekey", "TOKEN", "curl", ">>"))
+    saved = json.loads(text)
+    assert saved["slots"][0] == {"paused": False, "times": ["0", "1", "*", "*", "*"], "script": "local_lane.sh",
+                                 "slugs": ["lane-a", "lane-b"], "limit": 1, "min_priority": 0}
+    assert saved["slots"][1]["limit"] == 2 and saved["failing"] == {"ccc": {"count": 3, "reason": ""}}
+    assert saved["errors"]["site_only"] == "CalledProcessError"
+    assert out.stat().st_mode & 0o777 == 0o640
 
 
 def test_failed_source_keeps_its_last_value(tmp_path, monkeypatch):
     out = tmp_path / "snapshot.json"
-    out.write_text('{"crontab": ["old"], "site_only": [1]}')
+    out.write_text('{"slots": ["old"], "site_only": [1]}')
     monkeypatch.setattr(sys, "argv", ["x", "--out", str(out), "--logs", str(tmp_path), "--db", str(tmp_path / "no.db"),
                                       "--crontab", str(tmp_path / "no"), "--site", str(tmp_path / "no"),
                                       "--root", str(tmp_path)])
     snapshot.main()
-    import json
     saved = json.loads(out.read_text())
-    assert saved["crontab"] == ["old"] and saved["site_only"] == [1]
-    assert {"crontab", "site_only", "failing"} <= set(saved["errors"]) and saved["disk"]["free"] > 0
+    assert saved["slots"] == ["old"] and saved["site_only"] == [1]
+    assert {"slots", "site_only", "failing"} <= set(saved["errors"]) and saved["disk"]["free"] > 0
 
 
 @pytest.fixture
