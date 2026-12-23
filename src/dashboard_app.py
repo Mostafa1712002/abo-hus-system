@@ -366,6 +366,8 @@ FOLDER_NAMES = {
     "catalog_shorts": "المقاطع القصيرة",
     "media_library": "المكتبة",
     "youtube-auto-uploader": "برنامج الرفع",
+    "asr": "برنامج التفريغ",
+    "catalog_meta": "بيانات الدروس",
 }
 SHORT_BUCKETS = {"published": "منشور", "ready": "جاهز", "archive": "الأرشيف", "source": "المصدر", "skipped": "مستبعد"}
 

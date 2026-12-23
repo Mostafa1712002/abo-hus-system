@@ -5,8 +5,8 @@
 - [x] 1.2 Pages: overview, queue, inventory, series; nav; `/catalog` redirect
 - [x] 1.3 Tests: buckets sum to total; next items equal the workers' own selection; empty lane; stale snapshot
 - [x] 1.4 Local run on a DB copy, phone + desktop screenshots, Arabic text review
-- [ ] 1.5 Deploy (bundle), hourly cron, restart abuhafs-dashboard only, check live logged in
-- [ ] 1.6 PC films JSON sent on the transcripts job's own connection
+- [x] 1.5 Deploy (bundle), hourly cron, restart abuhafs-dashboard only, check live logged in
+- [x] 1.6 PC films JSON sent on the transcripts job's own connection
 - [x] 1.7 docs/dashboard.md rewritten
 
 ## Phase 2: controls (user decides)
