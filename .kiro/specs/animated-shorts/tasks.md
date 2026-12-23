@@ -17,7 +17,8 @@
 ## Phase 1b: volume (owner 2026-12-22: at least 1000 clips, each in a different, expressive style)
 - [x] Line in ~/www/abuhafs-faith-shorts/factory: pick -> review -> cut + second hearing -> hear -> board -> look -> render -> qa; state in ~/.cache/abuhafs-factory
 - [x] Render on the videogen server, download, delete there (one connection per batch)
-- [ ] Run until 1000 clips pass; report the real count and the reasons for rejects
+- [x] Run until 1000 clips pass; report the real count and the reasons for rejects (2026-12-23 15:18: 1,004 passed, 462 lessons, 24 rejected by the last look)
+- [ ] Before publishing: give the 26 repeated titles their own title
 - [ ] Finished films stay local; they enter the live queue at the pace the gate allows
 
 ## Phase 2: gate
