@@ -1,0 +1,20 @@
+{% extends "_layout.html" %}
+{% block title %}السجلات{% endblock %}
+{% block main %}
+<h1>السجلات</h1>
+{% if logs %}
+<div class="cols log-page">
+  <nav aria-label="الملفات">
+    <ul class="files">
+      {% for l in logs %}
+      <li><a href="/logs?file={{ l.name | urlencode }}"{% if l.name == file %} aria-current="true"{% endif %}><bdi dir="ltr">{{ l.name }}</bdi><span class="sub">{{ l.time }} · <bdi dir="ltr">{{ l.size }}</bdi></span></a></li>
+      {% endfor %}
+    </ul>
+  </nav>
+  <section aria-labelledby="h-file">
+    <h2 id="h-file"><bdi dir="ltr">{{ file }}</bdi></h2>
+    <pre id="log" dir="ltr" tabindex="0" data-from="/partials/log/{{ file | urlencode }}?n=120">{% include "_log.html" %}</pre>
+  </section>
+</div>
+{% else %}<p class="none">لا توجد سجلات</p>{% endif %}
+{% endblock %}

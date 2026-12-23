@@ -1,64 +1,104 @@
 {% extends "_layout.html" %}
-{% from "_macros.html" import slot_table, bar %}
+{% from "_macros.html" import slot_table, item_cell, bar, poster, player %}
 {% block title %}الرئيسية{% endblock %}
 {% block main %}
-<h1>الرئيسية</h1>
+<div class="head">
+  <h1>الرئيسية</h1>
+  {% if updated %}<p class="meta">آخر تحديث: {{ updated }}</p>{% endif %}
+</div>
 
 {% if alerts %}
 <section class="alerts" aria-labelledby="h-alerts">
-  <h2 id="h-alerts">يحتاج متابعة</h2>
-  <ul>{% for line in alerts %}<li>{{ line }}</li>{% endfor %}</ul>
+  <h2 id="h-alerts">يحتاج متابعة <span class="n">{{ alerts | length }}</span></h2>
+  <ul>{% for line, page in alerts %}<li>{% if page %}<a href="{{ page }}"><bdi>{{ line }}</bdi></a>{% else %}<bdi>{{ line }}</bdi>{% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 
-<section aria-labelledby="h-counts">
-  <h2 id="h-counts">الدروس <span class="n">{{ "{:,}".format(total) }}</span></h2>
-  {{ bar(counts) }}
-  <ul class="counts">
-    {% for key, n in counts.items() %}
-    <li><a href="/inventory?state={{ key }}"><i class="dot b-{{ key }}"></i>{{ buckets[key] }} <b>{{ "{:,}".format(n) }}</b></a></li>
-    {% endfor %}
-  </ul>
-  <dl class="facts">
-    <div><dt>المتبقي للنشر</dt><dd>{{ remaining }}</dd></div>
-    {% if left %}<div><dt>ينتهي خلال</dt><dd>{{ left }}</dd></div>{% endif %}
-    {% if site_count %}<div><dt><a href="/inventory#site">على الموقع فقط</a></dt><dd>{{ site_count }}</dd></div>{% endif %}
-    {% if films %}<div><dt>أفلام جاهزة</dt><dd>{{ films }}</dd></div>{% endif %}
-    {% if films_made %}<div><dt>أفلام منتَجة</dt><dd>{{ films_made }}</dd></div>{% endif %}
-  </dl>
+<div class="cols">
+  <section aria-labelledby="h-next">
+    <div class="head">
+      <h2 id="h-next"><a href="/queue">النشر القادم</a></h2>
+      {% if stopped %}<p class="tag">متوقفة: {{ stopped | join("، ") }}</p>{% endif %}
+    </div>
+    {% if slots %}
+    <div class="lead">
+      <p class="when"><b>{{ slots[0].clock }}</b><span>{{ slots[0].day }}</span></p>
+      <div>{{ item_cell(slots[0].item) }}<span class="sub">{{ slots[0].queue }}</span></div>
+    </div>
+    {% if slots | length > 1 %}{{ slot_table(slots[1:], slots[0].day) }}{% endif %}
+    {% else %}<p class="none">لا توجد مواعيد</p>{% endif %}
+  </section>
+
+  <section aria-labelledby="h-left">
+    <h2 id="h-left">المتبقي للنشر</h2>
+    <p class="figure"><b>{{ remaining | num }}</b> <span>من {{ total | num }} درس</span></p>
+    {{ bar(counts) }}
+    <ul class="legend">
+      {% for key, n in counts.items() %}
+      <li><a href="/inventory?state={{ key }}"><i class="dot b-{{ key }}"></i>{{ buckets[key] }}<b>{{ n | num }}</b></a></li>
+      {% endfor %}
+    </ul>
+    <dl class="facts">
+      {% if left %}<div><dt>ينتهي خلال</dt><dd>{{ left }}</dd></div>{% endif %}
+      {% if site_count %}<div><dt><a href="/inventory#site">على الموقع فقط</a></dt><dd>{{ site_count }}</dd></div>{% endif %}
+    </dl>
+  </section>
+</div>
+
+<section aria-labelledby="h-films">
+  <div class="head">
+    <h2 id="h-films"><a href="/films">الأفلام</a></h2>
+    <dl class="facts">
+      <div><dt><a href="/films">تنتظر</a></dt><dd>{{ films_waiting | num }}</dd></div>
+      <div><dt><a href="/films?state=published">منشورة</a></dt><dd>{{ films_published | num }}</dd></div>
+      {% if films_views is not none %}<div><dt>مشاهدات</dt><dd>{{ films_views | num }}</dd></div>{% endif %}
+      {% if films_made %}<div><dt>منتَجة على الجهاز</dt><dd>{{ films_made | num }}</dd></div>{% endif %}
+    </dl>
+  </div>
+  <div class="cols">
+    {% if films %}<div class="strip">{% for f in films %}<figure>{{ poster(f) }}<figcaption><bdi>{{ f.title | clean }}</bdi></figcaption></figure>{% endfor %}</div>
+    {% else %}<p class="none">لا توجد أفلام تنتظر</p>{% endif %}
+    {% if latest %}
+    <table class="views">
+      <thead><tr><th scope="col">آخر ما نُشر</th><th scope="col">المشاهدات</th></tr></thead>
+      <tbody>
+        {% for f in latest %}
+        <tr>
+          <th scope="row"><a href="{{ f.video }}" target="_blank" rel="noopener"><bdi>{{ f.title | clean }}</bdi></a><span class="sub">{{ f.day }}</span></th>
+          <td>{% if f.views is not none %}<span class="vbar"><i style="width:{{ (100 * f.views / top) | round(1) }}%"></i></span><b>{{ f.views | num }}</b>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
 </section>
 
 <div class="cols">
-  <section aria-labelledby="h-next">
-    <h2 id="h-next"><a href="/queue">النشر القادم</a></h2>
-    {% if slots %}{{ slot_table(slots) }}{% else %}<p class="none">لا توجد مواعيد</p>{% endif %}
+  <section aria-labelledby="h-days">
+    <h2 id="h-days">الدروس المنشورة يوميًّا</h2>
+    <ol class="columns" style="--max:{{ peak }}">
+      {% for d in days %}
+      <li title="{{ d.label }}: {{ d.count }}"><b>{{ d.count }}</b><i style="--n:{{ d.count }}"></i><span>{{ d.date.day }}</span></li>
+      {% endfor %}
+    </ol>
   </section>
 
-  <div>
-    <section aria-labelledby="h-days">
-      <h2 id="h-days">الدروس المنشورة يوميًّا</h2>
-      <ol class="columns" style="--max:{{ peak }}">
-        {% for d in days %}
-        <li title="{{ d.label }}: {{ d.count }}"><b>{{ d.count }}</b><i style="--n:{{ d.count }}"></i><span>{{ d.date.day }}</span></li>
-        {% endfor %}
-      </ol>
-    </section>
-
-    {% if disk or folders %}
-    <section aria-labelledby="h-space">
-      <h2 id="h-space">المساحة</h2>
-      {% if disk %}
-      <p class="space">الفارغ <b>{{ disk.free | gb }}</b> من {{ disk.total | gb }}</p>
-      <span class="meter{% if disk.free < low_disk %} low{% endif %}" aria-hidden="true"><i style="width:{{ (100 * disk.used / disk.total) | round(1) }}%"></i></span>
-      {% endif %}
-      <table class="plain">
-        <tbody>
-          {% for name, size in folders %}<tr><th scope="row">{{ name }}</th><td class="num">{{ size | gb }}</td></tr>{% endfor %}
-          {% if films_gb %}<tr><th scope="row">الأفلام على الجهاز</th><td class="num">{{ films_gb }}</td></tr>{% endif %}
-        </tbody>
-      </table>
-    </section>
+  {% if disk or folders %}
+  <section aria-labelledby="h-space">
+    <h2 id="h-space">المساحة</h2>
+    {% if disk %}
+    <p class="space">الفارغ <b>{{ disk.free | gb }}</b> من {{ disk.total | gb }}</p>
+    <span class="meter{% if disk.free < low_disk %} low{% endif %}" aria-hidden="true"><i style="width:{{ (100 * disk.used / disk.total) | round(1) }}%"></i></span>
     {% endif %}
-  </div>
+    <table class="plain">
+      <tbody>
+        {% for name, size in folders %}<tr><th scope="row">{{ name }}</th><td class="num">{{ size | gb }}</td></tr>{% endfor %}
+        {% if films_gb %}<tr><th scope="row">الأفلام على الجهاز</th><td class="num">{{ films_gb }}</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
 </div>
+{{ player() }}
 {% endblock %}

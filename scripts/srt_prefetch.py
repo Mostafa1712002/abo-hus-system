@@ -19,6 +19,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from src import controls  # noqa: E402
 DB = ROOT / "data" / "abuhafs.db"
 CACHE = Path("/opt/abuhafs/catalog_meta")
 WHISPER = "https://whisper.markoum.com/whisper/youtube.php"
@@ -58,7 +60,7 @@ def main():
         rows = con.execute(
             "SELECT youtube_id, ord FROM catalog_videos WHERE series_slug=? AND process_status='pending' "
             "AND (download_status IN ('local','source') OR download_quality='local') "
-            "AND youtube_id NOT LIKE 'L-%' ORDER BY ord, id", (slug,)).fetchall()
+            f"AND youtube_id NOT LIKE 'L-%' ORDER BY {controls.by_priority(con)}ord, id", (slug,)).fetchall()
         asked = 0
         for yt, ord_ in rows:
             if asked >= AHEAD:

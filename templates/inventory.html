@@ -1,14 +1,14 @@
 {% extends "_layout.html" %}
-{% from "_macros.html" import bar %}
+{% from "_macros.html" import bar, act %}
 {% block title %}المخزون{% endblock %}
 {% block main %}
 <h1>المخزون</h1>
 {{ bar(counts) }}
 <div class="filters">
   <div class="states" role="group" aria-label="الحالة">
-    <button type="button" data-state="" aria-pressed="true">الكل <b>{{ "{:,}".format(total) }}</b></button>
+    <button type="button" data-state="" aria-pressed="true">الكل <b>{{ total | num }}</b></button>
     {% for key, n in counts.items() %}
-    <button type="button" data-state="{{ key }}" aria-pressed="false"><i class="dot b-{{ key }}"></i>{{ buckets[key] }} <b>{{ "{:,}".format(n) }}</b></button>
+    <button type="button" data-state="{{ key }}" aria-pressed="false"><i class="dot b-{{ key }}"></i>{{ buckets[key] }} <b>{{ n | num }}</b></button>
     {% endfor %}
   </div>
   <input type="search" id="q" aria-label="بحث" placeholder="بحث" autocomplete="off">
@@ -42,9 +42,16 @@
   <h2 id="h-site">على الموقع فقط <span class="n">{{ site_count }}</span></h2>
   {% for group in site %}
   <details>
-    <summary><bdi>{{ group.name }}</bdi> <span class="n">{{ group.videos | length }}</span></summary>
+    <summary><bdi>{{ group.name or "بلا قسم" }}</bdi> <span class="n">{{ group.videos | length }}</span></summary>
+    {% if admin and group.add > 1 %}<div class="do">{{ act("add", "إضافة الكل (" ~ group.add ~ ")", back ~ "#site", value=group.name, kind="gold", about=group.name) }}</div>{% endif %}
     <ul class="links">
-      {% for v in group.videos %}<li><a href="https://www.youtube.com/watch?v={{ v.id | urlencode }}" target="_blank" rel="noopener"><bdi>{{ v.title | clean }}</bdi></a></li>{% endfor %}
+      {% for v in group.videos %}
+      <li>
+        <a href="https://www.youtube.com/watch?v={{ v.id | urlencode }}" target="_blank" rel="noopener"><bdi>{{ v.title | clean }}</bdi></a>
+        {% if v.same %}<span class="tag">موجود في السلسلة</span>
+        {% elif admin and v.add %}{{ act("add", "إضافة", back ~ "#site", item=v.id, about=v.title) }}{% endif %}
+      </li>
+      {% endfor %}
     </ul>
   </details>
   {% endfor %}

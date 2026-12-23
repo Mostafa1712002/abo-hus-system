@@ -1,0 +1,53 @@
+{% extends "_layout.html" %}
+{% from "_macros.html" import act, ask, poster, player, films_a_day_form %}
+{% block title %}الأفلام{% endblock %}
+{% macro to(n) %}/films?state={{ state }}{% if q %}&amp;q={{ q | urlencode }}{% endif %}&amp;page={{ n }}{% endmacro %}
+{% block main %}
+<div class="head">
+  <h1>الأفلام{% if queue and queue.paused %} <span class="tag">متوقفة</span>{% endif %}</h1>
+  {% if admin %}
+  <div class="do">
+    {{ films_a_day_form(films_a_day, back) }}
+    {% if queue and not queue.cron_off %}{% if queue.paused %}{{ act("resume", "تشغيل", back, place="motion", kind="gold") }}{% else %}{{ act("pause", "إيقاف", back, place="motion") }}{% endif %}{% endif %}
+  </div>
+  {% endif %}
+</div>
+<div class="filters">
+  <nav class="states" aria-label="الحالة">
+    {% for key, name, n in states %}<a class="btn" href="/films?state={{ key }}{% if q %}&amp;q={{ q | urlencode }}{% endif %}"{% if key == state %} aria-current="true"{% endif %}>{{ name }} <b>{{ n | num }}</b></a>{% endfor %}
+  </nav>
+  <form method="get" action="/films" role="search">
+    <input type="hidden" name="state" value="{{ state }}">
+    <input type="search" name="q" value="{{ q }}" aria-label="بحث" placeholder="بحث">
+    <button>بحث</button>
+  </form>
+</div>
+
+{% if films %}
+<ul class="films">
+  {% for f in films %}
+  <li>
+    {{ poster(f) }}
+    <h2><bdi>{{ f.title | clean }}</bdi></h2>
+    <p class="sub">{% if f.lesson_url %}<a href="{{ f.lesson_url }}" target="_blank" rel="noopener"><bdi>{{ f.lesson | clean }}</bdi></a>{% else %}<bdi>{{ f.lesson | clean }}</bdi>{% endif %}</p>
+    {% if f.state == "published" %}<p class="meta">{{ f.day }}{% if f.views is not none %} · المشاهدات: <b>{{ f.views | num }}</b>{% endif %}</p>{% endif %}
+    {% if admin and f.state in ("waiting", "failed") %}
+    <div class="do">
+      {% if f.state == "failed" %}{{ ask("retry", "إعادة النشر", "قد تكون على القناة نسخة منه.", back, place="motion", item=f.id) }}
+      {% elif f.order != 1 %}{{ act("front", "إلى المقدمة", back, place="motion", item=f.id, about=f.title) }}{% endif %}
+      {{ act("skip", "استبعاد", back, place="motion", item=f.id, about=f.title) }}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% if pages > 1 %}
+<nav class="pages" aria-label="الصفحات">
+  {% if page > 1 %}<a class="btn" href="{{ to(page - 1) }}" rel="prev">السابق</a>{% endif %}
+  <span>{{ page }} من {{ pages }}</span>
+  {% if page < pages %}<a class="btn" href="{{ to(page + 1) }}" rel="next">التالي</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}<p class="none">{{ "لا توجد نتائج" if q else "لا توجد أفلام" }}</p>{% endif %}
+{{ player() }}
+{% endblock %}

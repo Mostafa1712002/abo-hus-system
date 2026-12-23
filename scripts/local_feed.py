@@ -17,8 +17,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DB = ROOT / "data" / "abuhafs.db"
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 from catalog_download_worker import loader_download  # noqa: E402
+from src import controls  # noqa: E402
 WORKSPACE = Path("/opt/abuhafs/catalog_workspace")
 COLD = ["ssh", "-o", "BatchMode=yes", "-p", "22422", "abuhafsi@213.239.209.167"]
 COLD_ZIPS = "videos_cold_zips"
@@ -31,16 +32,22 @@ def log(msg):
 def main():
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
+    if len(sys.argv) > 1 and controls.paused(con, f"lane:{sys.argv[1]}"):
+        log("paused on the dashboard")
+        return
+    first = controls.by_priority(con)
     for slug in sys.argv[1:]:
         ready = con.execute(
-            "SELECT id FROM catalog_videos WHERE series_slug=? AND download_status='downloaded' "
-            "AND process_status='pending' AND mp4_path NOT LIKE 'cold://%' LIMIT 1", (slug,)).fetchone()
-        if ready:
-            print(slug)
-            return
+            "SELECT * FROM catalog_videos WHERE series_slug=? AND download_status='downloaded' "
+            f"AND process_status='pending' AND mp4_path NOT LIKE 'cold://%' ORDER BY {first}id LIMIT 1",
+            (slug,)).fetchone()
         row = con.execute(
             "SELECT * FROM catalog_videos WHERE series_slug=? AND download_status IN ('local','source','broken') "
-            "AND process_status='pending' ORDER BY ord, id LIMIT 1", (slug,)).fetchone()
+            f"AND process_status='pending' ORDER BY {first}ord, id LIMIT 1", (slug,)).fetchone()
+        # a downloaded row goes first, unless someone moved another lesson ahead of it
+        if ready and not (first and row and row["priority"] > ready["priority"]):
+            print(slug)
+            return
         if not row:
             continue
         if row["download_status"] == "broken":

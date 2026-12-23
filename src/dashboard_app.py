@@ -1,8 +1,7 @@
 """لوحة تحكم الرفع التلقائي - FastAPI dashboard.
 
-Read-only monitoring UI for the YouTube/FB/IG/Telegram pipeline with a small
-retry mutation. Designed to run locally on the operator's machine; deploy
-notes for production are in `docs/dashboard.md`.
+Routes only: numbers come from src/overview.py, what the buttons change is in src/actions.py.
+Pages, deploy notes and limits: `docs/dashboard.md`.
 """
 from __future__ import annotations
 
@@ -15,14 +14,16 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from src import overview
+from src import actions, overview
 from src.config import Config
 from src.db import User, get_session_factory, init_db
 from src.pending_tracker import PendingTracker
@@ -42,6 +43,7 @@ UPLOADER_LOG = LOGS_DIR / "uploader.log"
 TEMPLATES_DIR = PROJECT_ROOT / "templates"
 STATIC_DIR = PROJECT_ROOT / "static"
 CONFIG_PATH = PROJECT_ROOT / "config.json"
+SHORTS_DIR = Path(os.environ.get("ABUHAFS_SHORTS_DIR", str(PROJECT_ROOT.parent / "catalog_shorts")))
 
 # Server-side logs (cron + systemd) live under /var/log on the production
 # server. On Windows / dev machines this directory simply won't exist and
@@ -242,12 +244,10 @@ def _is_html_request(request: Request) -> bool:
 @app.exception_handler(AuthRedirect)
 async def _auth_redirect_handler(request: Request, exc: AuthRedirect):
     if _is_html_request(request):
-        next_url = request.url.path
-        if request.url.query:
-            next_url += f"?{request.url.query}"
-        return RedirectResponse(
-            url=f"/login?next={next_url}", status_code=303
-        )
+        next_url = "/"
+        if request.method == "GET":
+            next_url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(url=f"/login?next={quote(next_url, safe='/')}", status_code=303)
     # API/HTMX clients get a JSON 401 with an HX-Redirect hint so HTMX can act.
     return JSONResponse(
         {"detail": "login required"},
@@ -257,72 +257,48 @@ async def _auth_redirect_handler(request: Request, exc: AuthRedirect):
 
 
 # --- Routes: Auth -----------------------------------------------------------
+def _safe_path(path: str) -> str:
+    """A path on this site, else the home page: never a redirect to another host."""
+    return path if path.startswith("/") and not path.startswith("//") and "\\" not in path else "/"
+
+
+def _login_page(request: Request, next: str, error: str = "", status_code: int = 200):
+    return templates.TemplateResponse(
+        request, "login.html", {"next": _safe_path(next), "error": error, "channel_name": CHANNEL_NAME},
+        status_code=status_code)
+
+
 @app.get("/login", response_class=HTMLResponse, include_in_schema=False)
-async def login_form(request: Request, next: str = "/", error: Optional[str] = None):
+async def login_form(request: Request, next: str = "/"):
     # If already logged in, bounce to dashboard.
     uid = request.session.get("user_id")
     if uid and _get_user_by_id(int(uid)) is not None:
-        return RedirectResponse(url=next or "/", status_code=303)
-    return templates.TemplateResponse(
-        request,
-        "login.html",
-        {
-            "next": next or "/",
-            "error": error,
-            "channel_name": "قناة الشيخ سامي العربي",
-        },
-    )
+        return RedirectResponse(url=_safe_path(next), status_code=303)
+    return _login_page(request, next)
 
 
 @app.post("/login", include_in_schema=False)
 async def login_submit(
     request: Request,
-    email: str = Form(...),
-    password: str = Form(...),
+    email: str = Form(""),
+    password: str = Form(""),
     next: str = Form("/"),
 ):
     import bcrypt
 
     if _Session is None:
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {
-                "next": next or "/",
-                "error": "تعذّر الاتصال بقاعدة البيانات.",
-                "channel_name": "قناة الشيخ سامي العربي",
-            },
-            status_code=500,
-        )
+        return _login_page(request, next, "تعذّر الاتصال بقاعدة البيانات.", 500)
 
     email = (email or "").strip().lower()
     if not email or not password:
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {
-                "next": next or "/",
-                "error": "أدخل البريد وكلمة المرور.",
-                "channel_name": "قناة الشيخ سامي العربي",
-            },
-            status_code=400,
-        )
+        return _login_page(request, next, "أدخل البريد وكلمة المرور.", 400)
 
     with _Session() as s:
         user = s.query(User).filter_by(email=email).first()
         if user is None:
             # Constant-ish work to avoid trivial timing oracle.
             bcrypt.checkpw(b"x", bcrypt.hashpw(b"x", bcrypt.gensalt()))
-            return templates.TemplateResponse(
-                request,
-                "login.html",
-                {
-                    "next": next or "/",
-                    "error": "البريد أو كلمة المرور غير صحيحة.",
-                    "channel_name": "قناة الشيخ سامي العربي",
-                },
-                status_code=401,
-            )
+            return _login_page(request, next, "البريد أو كلمة المرور غير صحيحة.", 401)
         try:
             ok = bcrypt.checkpw(
                 password.encode("utf-8"), user.password_hash.encode("utf-8")
@@ -331,25 +307,14 @@ async def login_submit(
             logger.warning("bcrypt check failed for %s: %s", email, e)
             ok = False
         if not ok:
-            return templates.TemplateResponse(
-                request,
-                "login.html",
-                {
-                    "next": next or "/",
-                    "error": "البريد أو كلمة المرور غير صحيحة.",
-                    "channel_name": "قناة الشيخ سامي العربي",
-                },
-                status_code=401,
-            )
+            return _login_page(request, next, "البريد أو كلمة المرور غير صحيحة.", 401)
         user.last_login = datetime.utcnow()
         s.commit()
         request.session["user_id"] = user.id
         request.session["user_email"] = user.email
         request.session["user_name"] = user.name or user.email
 
-    # Allow only relative redirects to avoid open-redirects.
-    safe_next = next if next and next.startswith("/") else "/"
-    return RedirectResponse(url=safe_next, status_code=303)
+    return RedirectResponse(url=_safe_path(next), status_code=303)
 
 
 @app.get("/logout", include_in_schema=False)
@@ -373,13 +338,17 @@ SHORT_BUCKETS = {"published": "منشور", "ready": "جاهز", "archive": "ا�
 
 templates.env.filters["clean"] = overview.clean
 templates.env.filters["gb"] = overview.gb
+templates.env.filters["num"] = "{:,}".format
+templates.env.filters["minutes"] = lambda s: f"{s // 60}:{s % 60:02d}"
 
 
 def _load_overview() -> dict:
-    videos, clips = overview.read_rows()
+    with overview.connect() as con:
+        videos, clips = overview.rows(con)
+        user, films = overview.user_controls(con), overview.films(con)
     snap = overview.read_json("snapshot.json")
-    return {"videos": videos, "clips": clips, "snap": snap, "now": datetime.now(timezone.utc),
-            "queues": overview.parse_queues(snap.get("slots") or [])}
+    return {"videos": videos, "clips": clips, "films": films, "snap": snap, "now": datetime.now(timezone.utc),
+            "queues": overview.parse_queues(snap.get("slots") or [], user), "user": user}
 
 
 def _slot_rows(data: dict) -> list[dict]:
@@ -391,15 +360,101 @@ def _slot_rows(data: dict) -> list[dict]:
     ]
 
 
-def _page(request: Request, name: str, **context):
+def _page(request: Request, user: Optional[User], name: str, status_code: int = 200, **context):
+    """Every page behind the login. After a button it also carries that action and its undo."""
+    done = request.session.pop("done", None)
+    if done:
+        with overview.connect() as con:
+            done = next(iter(actions.last(con, only=done)), None)
     return templates.TemplateResponse(
-        request, name, {"channel_name": CHANNEL_NAME, "buckets": overview.BUCKETS, **context})
+        request, name, status_code=status_code,
+        context={"channel_name": CHANNEL_NAME, "buckets": overview.BUCKETS, "done": done,
+                 "user_name": (user.name or user.email) if user else "", "admin": bool(user and user.is_admin),
+                 "back": request.url.path + (f"?{request.url.query}" if request.url.query else ""), **context})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _error_page(request: Request, exc: StarletteHTTPException):
+    if not _is_html_request(request) or request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+    text = str(exc.detail)
+    if text.isascii():           # FastAPI's own English messages
+        text = "الصفحة غير موجودة" if exc.status_code == 404 else "تعذّر تنفيذ الطلب"
+    return _page(request, None, "error.html", exc.status_code, text=text)
+
+
+# --- Buttons ----------------------------------------------------------------
+def controller(request: Request, user: User = Depends(current_user)) -> User:
+    """An admin, from a form on this site."""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="هذا الإجراء للمدير فقط")
+    if urlsplit(request.headers.get("origin", "")).netloc != request.headers.get("host"):
+        raise HTTPException(status_code=403, detail="تعذّر تنفيذ الطلب")
+    return user
+
+
+def _after(request: Request, back: str, action: Optional[int]) -> RedirectResponse:
+    if action:
+        request.session["done"] = action
+    return RedirectResponse(url=_safe_path(back), status_code=303)
+
+
+@app.post("/undo", include_in_schema=False)
+def undo_action(request: Request, item: int = Form(...), back: str = Form("/"), user: User = Depends(controller)):
+    try:
+        actions.undo(item)
+    except actions.Refused as e:
+        raise HTTPException(status_code=e.status, detail=e.text)
+    return _after(request, back, item)
+
+
+@app.post("/do/{action}", include_in_schema=False)
+def do_action(
+    action: str, request: Request, place: str = Form(""), item: str = Form(""), value: str = Form(""),
+    back: str = Form("/"), user: User = Depends(controller),
+):
+    try:
+        done = actions.do(user.id, action, place, item, value)
+    except actions.Refused as e:
+        raise HTTPException(status_code=e.status, detail=e.text)
+    return _after(request, back, done)
+
+
+@app.get("/actions", response_class=HTMLResponse)
+def actions_page(request: Request, user: User = Depends(current_user)):
+    now = datetime.now(timezone.utc)
+    with overview.connect() as con:
+        found = actions.last(con)
+    return _page(request, user, "actions.html", rows=[{**a, "at": overview.cairo_time(a["at"], now)} for a in found])
+
+
+# --- Pages ------------------------------------------------------------------
+def _film_cards(films: list[dict], data: dict) -> list[dict]:
+    """What a film's card shows. Published films have no file here any more: YouTube has the picture."""
+    snap = data["snap"]
+    views, seconds = snap.get("views") or {}, snap.get("film_seconds") or {}
+    order = {f["id"]: n for n, f in enumerate((f for f in data["films"] if f["state"] == "waiting"), 1)}
+    cards = []
+    for f in films:
+        parent = f["parent_url"] or ""
+        card = {**f, "seconds": seconds.get(str(f["id"])), "order": order.get(f["id"]),
+                "lesson": f["lesson"] or f["series"], "lesson_url": parent if parent.startswith("https://") else "",
+                "views": views.get(f["yt_short_id"]), "picture": f"/films/{f['id']}/picture",
+                "video": f"/films/{f['id']}/video", "day": ""}
+        if f["state"] == "published":
+            card["video"] = f"https://www.youtube.com/shorts/{f['yt_short_id']}"
+            card["picture"] = f"https://i.ytimg.com/vi/{f['yt_short_id']}/hqdefault.jpg"
+            if f["posted_at"]:
+                posted = datetime.fromisoformat(f["posted_at"]).replace(tzinfo=timezone.utc)
+                card["day"] = overview.day_name(posted, data["now"])
+        cards.append(card)
+    return cards
 
 
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, user: User = Depends(current_user)):
     d = _load_overview()
-    videos, snap, now = d["videos"], d["snap"], d["now"]
+    videos, snap, now, films = d["videos"], d["snap"], d["now"], d["films"]
     counts = overview.count_buckets(videos)
     remaining = counts["ready"] + counts["archive"] + counts["source"]
     per_day = snap.get("uploads_per_day") or {}
@@ -407,20 +462,26 @@ def home(request: Request, user: User = Depends(current_user)):
     days = overview.last_days(per_day, now)
     folders = sorted((snap.get("folders") or {}).items(), key=lambda f: -f[1])
     pc = overview.read_json("pc.json")
-    films = [f"{pc[k]:,}" for k in ("films_ready", "target") if isinstance(pc.get(k), int)]
+    waiting = [f for f in films if f["state"] == "waiting"]
+    published = _film_cards([f for f in films if f["state"] == "published"], d)
+    views = [f["views"] for f in published if f["views"] is not None]
+    made = snap.get("generated_at")
     return _page(
-        request, "overview.html",
-        alerts=overview.alerts(videos, d["clips"], d["queues"], snap, now),
-        counts=counts, total=len(videos), site_count=len(snap.get("site_only") or []),
-        remaining=overview.counted(remaining, "درس", "درسان", "دروس", "درسًا"),
-        left=overview.days_text(left) if left else "",
+        request, user, "overview.html",
+        updated=overview.cairo_time(datetime.fromisoformat(made), now) if made else "",
+        alerts=overview.alerts(videos, d["clips"], d["queues"], snap, now, films),
+        stopped=[q["name"] for q in d["queues"] if q["paused"] and not q["cron_off"]],
+        counts=counts, total=len(videos), site_count=len(overview.site_rows(snap.get("site_only") or [], videos, d["queues"])),
+        remaining=remaining, left=overview.days_text(left) if left else "",
         slots=_slot_rows(d)[:6],
+        films=_film_cards(waiting[:6], d), films_waiting=len(waiting), films_published=len(published),
+        films_views=sum(views) if views else None, latest=published[:4], top=max([*views, 1]),
+        films_made=pc["films_made"] if isinstance(pc.get("films_made"), int) else None,
         days=[{**x, "label": f"{x['date'].day}/{x['date'].month}"} for x in days],
         peak=max([x["count"] for x in days] + [1]),
         disk=snap.get("disk"), low_disk=overview.LOW_DISK,
         folders=[(FOLDER_NAMES.get(n, n), size) for n, size in folders if size >= overview.GB / 10],
-        films_made=f"{pc['films_made']:,}" if isinstance(pc.get("films_made"), int) else "",
-        films=" من ".join(films), films_gb=f"{pc['gb']:.1f} ج.ب" if isinstance(pc.get("gb"), (int, float)) else "",
+        films_gb=f"{pc['gb']:.1f} ج.ب" if isinstance(pc.get("gb"), (int, float)) else "",
     )
 
 
@@ -429,6 +490,7 @@ def queue_page(request: Request, user: User = Depends(current_user)):
     d = _load_overview()
     videos, now = d["videos"], d["now"]
     stuck = {v["id"]: v["reason"] or True for v in overview.stuck_downloads(videos, d["snap"])}
+    movable = actions.movable(d["queues"], videos, d["clips"])
     queues = []
     for q in d["queues"]:
         rows = overview.queue_rows(q, videos, d["clips"])
@@ -441,35 +503,87 @@ def queue_page(request: Request, user: User = Depends(current_user)):
             per_day = overview.slots_per_day(q, now)
             if per_day:
                 facts = [f"يوميًّا: {per_day}", f"يكفي: {overview.days_text(-(-len(rows) // per_day))}"]
-        items = [] if q["paused"] else [
-            {**r, "stuck": q["kind"] == "downloads" and stuck.get(r["id"])} for r in rows[:25]]
-        queues.append({"name": q["name"], "paused": q["paused"], "count": len(rows), "facts": facts, "next": items})
-    return _page(request, "queue.html", slots=_slot_rows(d), queues=queues)
+        items = [] if q["kind"] == "clips" else [
+            {**r, "stuck": q["kind"] == "downloads" and stuck.get(r["id"]),
+             "front": n > 0 and (q["kind"] == "motion" or r["id"] in movable)} for n, r in enumerate(rows[:25])]
+        queues.append({**q, "count": len(rows), "facts": facts, "next": items})
+    return _page(request, user, "queue.html", slots=_slot_rows(d), queues=queues,
+                 films_a_day=d["user"].get("motion_per_day") or "1")
+
+
+FILMS_A_PAGE = 24
+
+
+@app.get("/films", response_class=HTMLResponse)
+def films_page(request: Request, state: str = "waiting", q: str = "", page: int = Query(1, ge=1),
+               user: User = Depends(current_user)):
+    d = _load_overview()
+    if state not in overview.FILM_STATES:
+        state = "waiting"
+    counts = {s: sum(f["state"] == s for f in d["films"]) for s in overview.FILM_STATES}
+    words = overview.plain(q).split()
+    found = [f for f in d["films"] if f["state"] == state
+             and all(w in overview.plain(f"{f['title']} {f['lesson'] or ''} {f['series']}") for w in words)]
+    pages = max(1, -(-len(found) // FILMS_A_PAGE))
+    page = min(page, pages)
+    return _page(
+        request, user, "films.html", state=state, q=q, page=page, pages=pages, found=len(found),
+        states=[(s, name, counts[s]) for s, name in overview.FILM_STATES.items() if counts[s] or s != "failed"],
+        films=_film_cards(found[(page - 1) * FILMS_A_PAGE:page * FILMS_A_PAGE], d),
+        films_a_day=d["user"].get("motion_per_day") or "1",
+        queue=next((x for x in d["queues"] if x["key"] == "motion"), None))
+
+
+def _film_file(film: int, column: str, kinds: dict) -> tuple[Path, str]:
+    """A film's own file, by film id only, and only from inside the shorts folder."""
+    with overview.connect() as con:
+        row = con.execute(f"SELECT {column} FROM catalog_shorts WHERE id=? AND priority>=1", (film,)).fetchone()
+    if row and row[0]:
+        full = Path(row[0]).resolve()
+        if full.is_relative_to(SHORTS_DIR.resolve()) and full.suffix.lower() in kinds and full.is_file():
+            return full, kinds[full.suffix.lower()]
+    raise HTTPException(status_code=404, detail="الملف غير موجود")
+
+
+@app.get("/films/{film}/video", include_in_schema=False)
+def film_video(film: int, request: Request, user: User = Depends(current_user)):
+    return _stream_file(request, *_film_file(film, "mp4_path", {".mp4": "video/mp4"}))
+
+
+@app.get("/films/{film}/picture", include_in_schema=False)
+def film_picture(film: int, user: User = Depends(current_user)):
+    full, kind = _film_file(film, "thumb_path", {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"})
+    return FileResponse(full, media_type=kind, headers={"Cache-Control": "private, max-age=86400",
+                                                        "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/inventory", response_class=HTMLResponse)
 def inventory_page(request: Request, user: User = Depends(current_user)):
-    videos, _ = overview.read_rows()
-    site_only = overview.read_json("snapshot.json").get("site_only") or []
+    d = _load_overview()
+    videos = d["videos"]
+    site = overview.site_rows(d["snap"].get("site_only") or [], videos, d["queues"])
     groups: dict = {}
-    for v in site_only:
-        groups.setdefault(overview.clean(v["category"]) or "بلا قسم", []).append(v)
+    for v in site:
+        groups.setdefault(v["category"], []).append(v)
     return _page(
-        request, "inventory.html", counts=overview.count_buckets(videos), total=len(videos), short=SHORT_BUCKETS,
-        series=overview.per_series(videos), site_count=len(site_only),
-        site=sorted(({"name": n, "videos": vs} for n, vs in groups.items()), key=lambda g: -len(g["videos"])),
+        request, user, "inventory.html", counts=overview.count_buckets(videos), total=len(videos), short=SHORT_BUCKETS,
+        series=overview.per_series(videos), site_count=len(site),
+        site=sorted(({"name": n, "videos": vs, "add": sum(v["add"] for v in vs)} for n, vs in groups.items()),
+                    key=lambda g: (not g["name"], -len(g["videos"]))),
     )
 
 
 @app.get("/inventory/{slug}", response_class=HTMLResponse)
 def inventory_series(slug: str, request: Request, user: User = Depends(current_user)):
-    videos, _ = overview.read_rows()
-    rows = [v for v in videos if v["series_slug"] == slug]
+    d = _load_overview()
+    rows = [v for v in d["videos"] if v["series_slug"] == slug]
     if not rows:
         raise HTTPException(status_code=404, detail="series not found")
-    stuck = {v["id"]: v for v in overview.stuck_downloads(rows, overview.read_json("snapshot.json"))}
+    stuck = {v["id"]: v for v in overview.stuck_downloads(rows, d["snap"])}
+    movable = actions.movable(d["queues"], d["videos"], d["clips"])
+    views = d["snap"].get("views") or {}
     lessons = []
-    for v in rows:
+    for v in sorted(rows, key=lambda v: (v["ord"], v["id"])):
         note, bad = "", True
         if v["process_status"] == "failed":
             note = "فشل النشر"
@@ -477,9 +591,18 @@ def inventory_series(slug: str, request: Request, user: User = Depends(current_u
             note = ": ".join(filter(None, ("واقف في التحميل", stuck[v["id"]]["reason"])))
         elif v["process_status"] == "skipped":
             note, bad = overview.reason_text(v["download_error"]), False
-        lessons.append({"title": v["title"], "bucket": overview.bucket(v), "note": note, "bad": bad,
-                        "link": overview.video_link(v)})
-    return _page(request, "inventory_series.html", series=overview.per_series(rows)[0], lessons=lessons)
+        lessons.append({"id": v["id"], "title": v["title"], "bucket": overview.bucket(v), "note": note, "bad": bad,
+                        "link": overview.video_link(v), "views": views.get(v["reupload_yt_id"]),
+                        "front": v["id"] in movable, "skip": actions.can_skip(v),
+                        "retry": v["process_status"] == "failed"})
+    waiting = sum(v["process_status"] == "pending" and actions.can_skip(v) for v in rows)
+    ahead = max(v["priority"] for v in d["videos"] if v["process_status"] == "pending") if waiting else 0
+    can_front = actions.series_front(rows)
+    return _page(request, user, "inventory_series.html", series=overview.per_series(rows)[0], lessons=lessons,
+                 place=f"series:{slug}", can_front=bool(can_front),
+                 at_front=bool(can_front and ahead and all(v["priority"] == ahead for v in can_front)),
+                 waiting=overview.lessons_text(waiting) if waiting else "",
+                 has_views=any(x["views"] is not None for x in lessons))
 
 
 @app.get("/api/stats")
@@ -854,29 +977,6 @@ async def api_pending_raw(user: User = Depends(current_user)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# --- HTMX partials (server-rendered fragments) ------------------------------
-def _short_time(iso_ts: str) -> str:
-    if not iso_ts:
-        return ""
-    try:
-        dt = datetime.fromisoformat(iso_ts)
-        return dt.strftime("%Y-%m-%d %H:%M")
-    except Exception:
-        return iso_ts[:16]
-
-
-def _esc(s: str) -> str:
-    if s is None:
-        return ""
-    return (
-        str(s)
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-    )
-
-
 # --- Logs Hub ---------------------------------------------------------------
 def _human_size(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
@@ -886,372 +986,51 @@ def _human_size(n: int) -> str:
     return f"{n:.1f} GB"
 
 
-def _render_log_lines(lines: list[str]) -> str:
-    """Color-code log lines: errors red, success green, ts greyed."""
-    if not lines:
-        return '<div class="text-slate-500 text-xs">لا توجد سطور.</div>'
-    out = []
-    for ln in lines:
-        t = ln.rstrip("\n")
-        cls = ""
-        low = t.lower()
-        if "error" in low or "failed" in low or "traceback" in low or "[error]" in low:
-            cls = "err"
-        elif (
-            "completed" in low or " ok " in low or "success" in low
-            or "uploaded" in low or "=== done" in low
-        ):
-            cls = "ok"
-        out.append(
-            f'<div class="{cls}">{_esc(t)}</div>'
-            if cls else f'<div>{_esc(t)}</div>'
-        )
-    return "".join(out)
+def _log_tail(name: str, n: int) -> dict:
+    """The last lines of one log for its page: errors and successes are marked."""
+    p = _resolve_log_path(name)
+    if p is None:
+        raise HTTPException(status_code=404, detail="الملف غير موجود")
+    lines = []
+    for line in _tail(p, n):
+        low, mark = line.lower(), ""
+        if any(w in low for w in ("error", "failed", "traceback")):
+            mark = "err"
+        elif any(w in low for w in ("completed", " ok ", "success", "uploaded", "=== done")):
+            mark = "ok"
+        lines.append((mark, line.rstrip("\n")))
+    return {"lines": lines}
 
 
 @app.get("/logs", response_class=HTMLResponse)
-async def logs_hub(request: Request, user: User = Depends(current_user)):
-    """Logs Hub — collapsible sections, one per log file, auto-refresh.
-
-    The page itself is static; each section pulls its own tail via HTMX
-    so we can refresh them on independent cadences without re-rendering
-    everything at once.
-    """
-    return templates.TemplateResponse(
-        request,
-        "logs_hub.html",
-        {
-            "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "channel_name": "قناة الشيخ سامي العربي",
-            "user_name": user.name or user.email,
-            "user_email": user.email,
-            "logs": _list_log_files(),
-        },
-    )
+def logs_hub(request: Request, file: str = "", n: int = Query(120, ge=1, le=5000),
+             user: User = Depends(current_user)):
+    now = datetime.now(timezone.utc)
+    logs = []
+    for item in _list_log_files():
+        if item["exists"]:
+            at = datetime.fromisoformat(item["mtime"]).astimezone(timezone.utc)
+            logs.append({"name": item["name"], "at": at, "size": _human_size(item["size"]),
+                         "time": overview.cairo_time(at, now)})
+    logs.sort(key=lambda x: x["at"], reverse=True)
+    file = file or (logs[0]["name"] if logs else "")
+    return _page(request, user, "logs.html", logs=logs, file=file, **(_log_tail(file, n) if file else {"lines": []}))
 
 
 @app.get("/partials/log/{name}", response_class=HTMLResponse, include_in_schema=False)
-async def partial_log_one(
-    name: str,
-    n: int = Query(120, ge=1, le=5000),
-    user: User = Depends(current_user),
-):
-    """HTMX partial: header (size+mtime) + tail of one log."""
-    p = _resolve_log_path(name)
-    if p is None:
-        return HTMLResponse(
-            f'<div class="text-slate-500 text-xs">'
-            f'الملف غير موجود: {_esc(name)}'
-            f'</div>'
-        )
-    try:
-        st = p.stat()
-        size = _human_size(st.st_size)
-        mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
-    except OSError:
-        size, mtime = "?", "?"
-    lines = _tail(p, n)
-    return HTMLResponse(f"""
-    <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
-      <div>{_esc(str(p))}</div>
-      <div>{_esc(size)} · آخر تحديث: {_esc(mtime)}</div>
-    </div>
-    <div class="logbox">{_render_log_lines(lines)}</div>
-    """)
+def partial_log_one(request: Request, name: str, n: int = Query(120, ge=1, le=5000),
+                    user: User = Depends(current_user)):
+    """The lines alone: the page refreshes them every 10 seconds."""
+    return templates.TemplateResponse(request, "_log.html", _log_tail(name, n))
 
 
-# === Series & Detail Views (added by UI expansion agent) ===
-
-from src.wave_planner import (  # noqa: E402  -- kept local to this section
-    find_videos_in_series_with_cold_fallback,
-    get_series_in_wave_with_cold_fallback,
-)
-
-
-def _ui_pending_to_dict(item) -> dict:
-    """Render a PendingVideo into a template-friendly dict (with links)."""
-    d = _format_dict(item)
-    d["links"] = _video_links(d)
-    d["uploaded_at_short"] = _short_time(d.get("uploaded_at") or "")
-    d["completed_at_short"] = _short_time(d.get("completed_at") or "")
-    return d
-
-
-def _ui_load_gemini_md_for(title: str | None) -> Optional[dict]:
-    """Best-effort match of the Gemini-generated metadata JSON for a video.
-
-    The pipeline writes per-video metadata under ``output/metadata/*.json``.
-    We try to match by exact title; if that fails and only one file exists we
-    return it (useful early in the pipeline when there is one in-flight item).
-    """
-    md_dir = PROJECT_ROOT / "output" / "metadata"
-    if not md_dir.exists():
-        return None
-    try:
-        candidates = list(md_dir.glob("*.json"))
-    except Exception:
-        return None
-    if not candidates:
-        return None
-    if title:
-        for cand in candidates:
-            try:
-                data = json.loads(cand.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            if isinstance(data, dict) and data.get("title") == title:
-                return data
-    if len(candidates) == 1:
-        try:
-            return json.loads(candidates[0].read_text(encoding="utf-8"))
-        except Exception:
-            return None
-    return None
-
-
-@app.get("/series", response_class=HTMLResponse)
-async def series_list(request: Request, user: User = Depends(current_user)):
-    """List all series across all waves with progress per series."""
-    cfg = _load_config()
-    tracker = _load_tracker()
-    all_videos = tracker.all()
-
-    series_data: list[dict] = []
-    seen_names: set[str] = set()
-
-    if cfg is not None:
-        try:
-            input_root = Path(cfg.paths.get("videos_input", ""))
-        except Exception:
-            input_root = None
-
-        for wave in (1, 2, 3):
-            try:
-                series_paths = (
-                    get_series_in_wave(input_root, wave) if input_root else []
-                )
-            except Exception as e:
-                logger.warning("get_series_in_wave(%s) failed: %s", wave, e)
-                series_paths = []
-
-            for sp in series_paths:
-                name = sp.name
-                if name in seen_names:
-                    continue
-                seen_names.add(name)
-                try:
-                    library_videos = find_videos_in_series(sp)
-                except Exception:
-                    library_videos = []
-
-                uploaded_records = [v for v in all_videos if v.series == name]
-                completed = sum(
-                    1 for v in uploaded_records if v.status == "completed"
-                )
-                failed = sum(1 for v in uploaded_records if v.status == "failed")
-                in_progress = sum(
-                    1 for v in uploaded_records
-                    if v.status in ("uploaded", "captions_ready", "processing")
-                )
-                total = len(library_videos) if library_videos else len(uploaded_records)
-                series_data.append({
-                    "name": name,
-                    "wave": wave,
-                    "total": total,
-                    "uploaded": len(uploaded_records),
-                    "completed": completed,
-                    "failed": failed,
-                    "in_progress": in_progress,
-                    "remaining": max(0, total - len(uploaded_records)),
-                    "progress_pct": (
-                        round(100 * completed / total, 1) if total else 0
-                    ),
-                })
-
-    # Add tracker-only series (rows in pending.json whose folder is gone or
-    # lives only on cold storage). Default them to wave 3 so they show up.
-    tracker_series_names = {v.series for v in all_videos if v.series}
-    for name in sorted(tracker_series_names):
-        if name in seen_names:
-            continue
-        seen_names.add(name)
-        uploaded_records = [v for v in all_videos if v.series == name]
-        completed = sum(1 for v in uploaded_records if v.status == "completed")
-        failed = sum(1 for v in uploaded_records if v.status == "failed")
-        in_progress = sum(
-            1 for v in uploaded_records
-            if v.status in ("uploaded", "captions_ready", "processing")
-        )
-        total = len(uploaded_records)
-        series_data.append({
-            "name": name,
-            "wave": 3,
-            "total": total,
-            "uploaded": len(uploaded_records),
-            "completed": completed,
-            "failed": failed,
-            "in_progress": in_progress,
-            "remaining": 0,
-            "progress_pct": (
-                round(100 * completed / total, 1) if total else 0
-            ),
-        })
-
-    series_data.sort(key=lambda s: (-s["wave"], s["name"]))
-    total_videos = sum(s["total"] for s in series_data)
-    total_uploaded = sum(s["uploaded"] for s in series_data)
-
-    return templates.TemplateResponse(
-        request,
-        "series_list.html",
-        {
-            "now": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "channel_name": "قناة الشيخ سامي العربي",
-            "series": series_data,
-            "total_videos": total_videos,
-            "total_uploaded": total_uploaded,
-        },
-    )
-
-
-@app.get("/series/{series_name}", response_class=HTMLResponse)
-async def series_detail(
-    request: Request,
-    series_name: str,
-    user: User = Depends(current_user),
-):
-    """Drill-down: all videos in this series with status and links."""
-    cfg = _load_config()
-    tracker = _load_tracker()
-
-    uploaded = [v for v in tracker.all() if v.series == series_name]
-    uploaded.sort(key=lambda v: v.uploaded_at or "")
-
-    library_videos: list[Path] = []
-    if cfg is not None:
-        try:
-            input_root = Path(cfg.paths.get("videos_input", ""))
-            series_dir = input_root / series_name
-            if series_dir.exists():
-                library_videos = find_videos_in_series(series_dir)
-        except Exception as e:
-            logger.warning("series_detail library scan failed: %s", e)
-
-    uploaded_paths = {v.original_path for v in uploaded if v.original_path}
-    pending_videos = [
-        {
-            "original_path": str(p),
-            "name": p.name,
-            "status": "not_started",
-        }
-        for p in library_videos
-        if str(p) not in uploaded_paths
-    ]
-
-    uploaded_dicts = [_ui_pending_to_dict(v) for v in uploaded]
-
-    stats = {
-        "total": len(uploaded) + len(pending_videos),
-        "uploaded": len(uploaded),
-        "completed": sum(1 for v in uploaded if v.status == "completed"),
-        "remaining": len(pending_videos),
-    }
-
-    return templates.TemplateResponse(
-        request,
-        "series_detail.html",
-        {
-            "now": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "channel_name": "قناة الشيخ سامي العربي",
-            "series_name": series_name,
-            "uploaded": uploaded_dicts,
-            "pending_videos": pending_videos,
-            "stats": stats,
-        },
-    )
-
-
-@app.get("/video/{video_id}", response_class=HTMLResponse)
-async def video_detail(
-    request: Request,
-    video_id: str,
-    user: User = Depends(current_user),
-):
-    """Full detail page for a single video with all platform links."""
-    tracker = _load_tracker()
-    item = tracker.get(video_id)
-    if not item:
-        raise HTTPException(status_code=404, detail=f"video_id {video_id} not found")
-
-    vd = _ui_pending_to_dict(item)
-    metadata = item.metadata or {}
-
-    gemini_md = _ui_load_gemini_md_for(item.title_updated)
-
-    yt_url = f"https://youtu.be/{video_id}"
-    fb_main_id = metadata.get("fb_main_video_id") or ""
-    fb_main_url = f"https://www.facebook.com/watch/?v={fb_main_id}" if fb_main_id else ""
-
-    tg_main_id = metadata.get("tg_main_message_id")
-    tg_main_url = (
-        f"https://t.me/abohafs_elaraby/{tg_main_id}" if tg_main_id else ""
-    )
-
-    short_yt_ids = list(metadata.get("short_video_ids") or [])
-    fb_short_ids = list(metadata.get("fb_short_video_ids") or [])
-    ig_short_ids = list(metadata.get("ig_short_media_ids") or [])
-    tg_short_ids = list(metadata.get("tg_short_message_ids") or [])
-    important_clips = []
-    if gemini_md and isinstance(gemini_md.get("important_clips"), list):
-        important_clips = gemini_md["important_clips"]
-
-    shorts: list[dict] = []
-    for i, yt_id in enumerate(short_yt_ids):
-        if not yt_id:
-            continue
-        fb_id = fb_short_ids[i] if i < len(fb_short_ids) else ""
-        ig_id = ig_short_ids[i] if i < len(ig_short_ids) else ""
-        tg_id = tg_short_ids[i] if i < len(tg_short_ids) else ""
-        title = ""
-        if i < len(important_clips) and isinstance(important_clips[i], dict):
-            title = important_clips[i].get("suggested_short_title", "") or ""
-        shorts.append({
-            "yt_url": f"https://www.youtube.com/shorts/{yt_id}" if yt_id else "",
-            "fb_url": f"https://www.facebook.com/watch/?v={fb_id}" if fb_id else "",
-            "ig_id": ig_id,
-            "tg_url": (
-                f"https://t.me/abohafs_elaraby/{tg_id}" if tg_id else ""
-            ),
-            "title": title,
-        })
-
-    quotes = [
-        {"url": f"https://t.me/abohafs_elaraby/{q}", "msg_id": q}
-        for q in (metadata.get("tg_quote_message_ids") or [])
-        if q
-    ]
-
-    try:
-        raw_json = json.dumps(vd, ensure_ascii=False, indent=2, default=str)
-    except Exception:
-        raw_json = str(vd)
-
-    return templates.TemplateResponse(
-        request,
-        "video_detail.html",
-        {
-            "now": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "channel_name": "قناة الشيخ سامي العربي",
-            "vd": vd,
-            "yt_url": yt_url,
-            "fb_main_url": fb_main_url,
-            "tg_main_url": tg_main_url,
-            "shorts": shorts,
-            "quotes": quotes,
-            "gemini_md": gemini_md,
-            "raw_json": raw_json,
-        },
-    )
+# --- Old addresses -----------------------------------------------------------
+@app.get("/catalog", include_in_schema=False)
+@app.get("/series", include_in_schema=False)
+@app.get("/series/{name:path}", include_in_schema=False)
+@app.get("/video/{video_id}", include_in_schema=False)
+def old_pages(user: User = Depends(current_user)):
+    return RedirectResponse(url="/inventory", status_code=303)
 
 
 # ===========================================================================
@@ -1314,11 +1093,6 @@ def _catalog_totals():
 @app.get("/api/catalog")
 async def api_catalog(user: User = Depends(current_user)):
     return JSONResponse({"totals": _catalog_totals(), "series": _catalog_series_rows()})
-
-
-@app.get("/catalog", include_in_schema=False)
-def catalog_page(user: User = Depends(current_user)):
-    return RedirectResponse(url="/inventory", status_code=303)
 
 
 # === MEDIA-LIBRARY-BLOCK START (managed: replace whole region, do not split) ===
@@ -1435,18 +1209,8 @@ def _media_extract_drive_id(url: str):
 
 
 @app.get("/media", response_class=HTMLResponse)
-async def media_page(request: Request, user: User = Depends(current_user)):
-    return templates.TemplateResponse(
-        request,
-        "media.html",
-        {
-            "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "channel_name": "قناة الشيخ سامي العربي",
-            "items": _media_items(),
-            "offloaded": _media_offloaded_items(MEDIA_ROOT),
-            "user_name": user.name or user.email,
-        },
-    )
+def media_page(request: Request, user: User = Depends(current_user)):
+    return _page(request, user, "media.html", items=_media_items(), offloaded=_media_offloaded_items(MEDIA_ROOT))
 
 
 @app.post("/media/upload", include_in_schema=False)
@@ -1576,7 +1340,11 @@ async def media_stream(rel_path: str, request: Request, user: User = Depends(cur
     ext = full.suffix.lower()
     if ext not in _MEDIA_EXTS:  # never serve non-media inline
         raise HTTPException(status_code=404, detail="not found")
-    ctype = _MEDIA_MIME.get(ext, "application/octet-stream")  # hardcoded, never sniffed
+    return _stream_file(request, full, _MEDIA_MIME.get(ext, "application/octet-stream"))  # hardcoded, never sniffed
+
+
+def _stream_file(request: Request, full: Path, ctype: str):
+    """A media file in chunks, with Range so a player can seek. The caller has checked the path."""
     file_size = full.stat().st_size
     range_header = request.headers.get("range")
     chunk_size = 1024 * 1024

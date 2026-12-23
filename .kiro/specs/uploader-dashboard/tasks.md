@@ -11,19 +11,19 @@
 
 ## Phase 2: controls (owner approved 2026-12-23)
 - [x] 2.0 Three empty lane times given to the general catalog (crontab backup /root/crontab.bak.lanes.20261223)
-- [ ] 2.1 `src/controls.py`, priority column, workers obey pause / order / films per day
-- [ ] 2.2 Buttons: pause, to the front, skip, retry, films per day, undo, list of actions
-- [ ] 2.3 Tests: each worker obeys; undo; not admin, cross-origin and wrong-queue requests refused
+- [x] 2.1 `src/controls.py`, priority column, workers obey pause / order / films per day
+- [x] 2.2 Buttons: pause, to the front, skip, retry, films per day, undo, list of actions
+- [x] 2.3 Tests: each worker obeys; undo; not admin, cross-origin and wrong-queue requests refused
 - [ ] 2.4 Deploy, try each control on live and put it back
 
 ## Phase 3: films and one look
-- [ ] 3.1 Films page: play, filter, views
+- [x] 3.1 Films page: play, filter, views
 - [ ] 3.2 All 1,000+ films with own title, picture and order copied to the server and queued, 1 a day
-- [ ] 3.3 Old pages in the same design; dead ones removed
-- [ ] 3.4 Site videos in no queue: add button
+- [x] 3.3 Old pages in the same design; dead ones removed
+- [x] 3.4 Site videos in no queue: add button
 
 | Phase | Tasks | Done |
 |---|---|---|
 | 1 | 7 | 7 |
-| 2 | 5 | 1 |
-| 3 | 4 | 0 |
+| 2 | 5 | 4 |
+| 3 | 4 | 3 |
