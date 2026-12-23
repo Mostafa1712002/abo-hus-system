@@ -18,7 +18,7 @@
 
 ## Phase 3: films and one look
 - [x] 3.1 Films page: play, filter, views
-- [ ] 3.2 All 1,000+ films with own title, picture and order copied to the server and queued, 1 a day
+- [x] 3.2 All 1,000+ films with own title, picture and order copied to the server and queued, 1 a day
 - [x] 3.3 Old pages in the same design; dead ones removed
 - [x] 3.4 Site videos in no queue: add button
 
