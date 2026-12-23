@@ -3,15 +3,21 @@
 Pure functions over catalog rows + data/dashboard/{snapshot,pc}.json. `now` is always passed in.
 The database is opened read-only. Queue order must stay equal to the workers' own
 (catalog_full_worker.main, local_feed.main, shorts_dispatcher.main); tests/test_overview.py checks it.
+What the user set (pause, order, films a day) is read live from the database, never from the snapshot.
 """
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import unicodedata
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from src import controls
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 CAIRO = ZoneInfo("Africa/Cairo")
@@ -32,21 +38,57 @@ RATE_DAYS = 14
 
 
 # --- Reading ----------------------------------------------------------------
-def read_rows(db: Path | None = None) -> tuple[list[dict], list[dict]]:
-    """(catalog videos in the workers' order, pending Shorts in the dispatcher's order)."""
-    con = sqlite3.connect(f"file:{db or DATA_DIR / 'abuhafs.db'}?mode=ro", uri=True, timeout=10)
+@contextmanager
+def connect():
+    con = sqlite3.connect(f"file:{DATA_DIR / 'abuhafs.db'}?mode=ro", uri=True, timeout=10)
     con.row_factory = sqlite3.Row
     try:
-        videos = con.execute(
-            "SELECT id, youtube_id, youtube_url, title, series, series_slug, ord, download_status, "
-            "process_status, reupload_yt_id, download_error, downloaded_at, download_quality "
-            "FROM catalog_videos ORDER BY series_slug, ord, id").fetchall()
-        clips = con.execute(
-            "SELECT id, title, series, priority FROM catalog_shorts WHERE status='pending' "
-            "ORDER BY priority DESC, created_at ASC, id ASC").fetchall()
+        yield con
     finally:
         con.close()
+
+
+def rows(con: sqlite3.Connection) -> tuple[list[dict], list[dict]]:
+    """(catalog videos in the workers' order, pending Shorts in the dispatcher's order)."""
+    first = controls.by_priority(con)
+    videos = con.execute(
+        "SELECT id, youtube_id, youtube_url, title, series, series_slug, ord, download_status, "
+        f"process_status, reupload_yt_id, download_error, downloaded_at, download_quality, "
+        f"{'priority' if first else '0 AS priority'} "
+        f"FROM catalog_videos ORDER BY {first}series_slug, ord, id").fetchall()
+    clips = con.execute(
+        "SELECT id, title, series, priority FROM catalog_shorts WHERE status='pending' "
+        "ORDER BY priority DESC, created_at ASC, id ASC").fetchall()
     return [dict(r) for r in videos], [dict(r) for r in clips]
+
+
+def read_rows() -> tuple[list[dict], list[dict]]:
+    with connect() as con:
+        return rows(con)
+
+
+def user_controls(con: sqlite3.Connection) -> dict:
+    """{key: value} of queue_controls; empty while nothing was ever set."""
+    try:
+        return dict(con.execute("SELECT key, value FROM queue_controls").fetchall())
+    except sqlite3.OperationalError:
+        return {}
+
+
+FILM_STATES = {"waiting": "تنتظر", "published": "منشورة", "skipped": "مستبعدة", "failed": "فشل نشرها"}
+_FILM_STATE = {"pending": "waiting", "posted": "published", "failed": "failed"}
+
+
+def films(con: sqlite3.Connection) -> list[dict]:
+    """Every motion film: the waiting ones in the order they go out, the published ones newest first."""
+    found = [dict(r) for r in con.execute(
+        "SELECT s.id, s.title, s.series, s.status, s.priority, s.mp4_path, s.thumb_path, s.yt_short_id, s.posted_at, "
+        "s.parent_url, v.title AS lesson FROM catalog_shorts s LEFT JOIN catalog_videos v ON v.id=s.parent_catalog_id "
+        "WHERE s.priority>=1 ORDER BY s.priority DESC, s.created_at, s.id")]
+    for f in found:
+        f["state"] = _FILM_STATE.get(f["status"], "skipped")
+    published = sorted((f for f in found if f["state"] == "published"), key=lambda f: f["posted_at"] or "", reverse=True)
+    return [f for f in found if f["state"] != "published"] + published
 
 
 def read_json(name: str) -> dict:
@@ -79,8 +121,8 @@ def per_series(videos: list[dict]) -> list[dict]:
     groups: dict = {}
     for v in videos:
         groups.setdefault(v["series_slug"], []).append(v)
-    out = [{"slug": slug, "name": rows[0]["series"] or slug, "total": len(rows), "counts": count_buckets(rows)}
-           for slug, rows in groups.items()]
+    out = [{"slug": slug, "name": found[0]["series"] or slug, "total": len(found), "counts": count_buckets(found)}
+           for slug, found in groups.items()]
     return sorted(out, key=lambda s: -s["total"])
 
 
@@ -88,19 +130,32 @@ def per_series(videos: list[dict]) -> list[dict]:
 _KINDS = {"catalog_full_worker.py": "catalog", "local_lane.sh": "lane", "feed_and_advance.sh": "downloads"}
 
 
-def parse_queues(slots: list[dict]) -> list[dict]:
-    """Group the snapshot's slots into queues, in the order they are shown."""
-    found: dict = {}
+def parse_queues(slots: list[dict], user: dict | None = None) -> list[dict]:
+    """Group the snapshot's slots into queues, in the order they are shown.
+
+    `cron_off`: stopped in crontab, only a person with server access can start it.
+    `paused`: that, or stopped by the user on the dashboard (`user` = user_controls()).
+    """
+    user, found = user or {}, {}
+    films_a_day = controls.film_count(user.get("motion_per_day"))
     for s in slots:
         kind = _KINDS.get(s["script"]) or ("motion" if s["min_priority"] > 0 else "clips")
-        key = (kind, tuple(s["slugs"]))
-        q = found.setdefault(key, {"kind": kind, "slugs": key[1], "active": [], "paused": True})
+        key = f"lane:{s['slugs'][0]}" if s["slugs"] else kind
+        q = found.setdefault(key, {"key": key, "kind": kind, "slugs": tuple(s["slugs"]), "active": [],
+                                   "cron_off": True})
         if not s["paused"]:
-            q["paused"] = False
-            q["active"].append((s["times"], s["limit"]))
+            q["cron_off"] = False
+            if s.get("slot", 0) <= films_a_day:
+                q["active"].append((s["times"], s["limit"]))
+    for q in found.values():
+        q["paused"] = q["cron_off"] or user.get(f"paused:{q['key']}") == "1"
+        if q["paused"]:
+            q["active"] = []
+        # without --min-priority the dispatcher takes the films first too, unless they are paused
+        q["films_too"] = q["kind"] == "clips" and user.get("paused:motion") != "1"
     order = ("catalog", "lane", "motion", "clips", "downloads")
     queues = sorted(found.values(), key=lambda q: order.index(q["kind"]))
-    names = {"catalog": "الكتالوج العام", "motion": "مقاطع الموشن", "clips": "المقاطع القصيرة",
+    names = {"catalog": "الكتالوج العام", "motion": "الأفلام", "clips": "المقاطع القصيرة",
              "downloads": "التحميل"}
     lanes = 0
     for q in queues:
@@ -138,9 +193,9 @@ def _lane_rows(videos: list[dict], slugs: tuple) -> list[dict]:
     """Rows a lane still has to publish, next one first."""
     out = []
     for slug in slugs:
-        rows = [v for v in videos if v["series_slug"] == slug and v["process_status"] == "pending"]
-        out += [v for v in rows if v["download_status"] == "downloaded"]
-        out += [v for v in rows if v["download_status"] in ("local", "source", "broken")]
+        found = [v for v in videos if v["series_slug"] == slug and v["process_status"] == "pending"
+                 and v["download_status"] in ("downloaded", "local", "source", "broken")]
+        out += sorted(found, key=lambda v: (-v["priority"], v["download_status"] != "downloaded"))
     return out
 
 
@@ -173,9 +228,8 @@ def coming_slots(queues: list[dict], videos: list[dict], clips: list[dict], now:
                 if not cron_match(times, at):
                     continue
                 for n in range(limit):
-                    # without --min-priority the dispatcher takes the hand-made clips first too
-                    rows = clips if q["kind"] == "clips" else queue_rows(q, videos, clips)
-                    item = rows[0] if rows else None
+                    waiting = clips if q["films_too"] else queue_rows(q, videos, clips)
+                    item = waiting[0] if waiting else None
                     if item and item.get("download_status") == "broken":
                         item = None        # a damaged file holds its lane
                     if item is None and n:
@@ -209,7 +263,8 @@ def days_left(remaining: int, per_day: dict, now: datetime) -> int | None:
 # --- Alerts -----------------------------------------------------------------
 _SOURCES = {"slots": "المواعيد", "disk": "المساحة", "folders": "أحجام المجلدات",
             "uploads_per_day": "النشر اليومي", "failing": "أخطاء التحميل",
-            "missing_clips": "ملفات المقاطع", "site_only": "فيديوهات الموقع"}
+            "missing_clips": "ملفات الأفلام", "site_only": "فيديوهات الموقع", "views": "المشاهدات",
+            "film_seconds": "مدد الأفلام"}
 
 
 def stuck_downloads(videos: list[dict], snap: dict) -> list[dict]:
@@ -224,7 +279,8 @@ def last_download(videos: list[dict]) -> datetime | None:
     return datetime.fromisoformat(max(times)).replace(tzinfo=timezone.utc) if times else None
 
 
-def alerts(videos: list[dict], clips: list[dict], queues: list[dict], snap: dict, now: datetime) -> list[str]:
+def alerts(videos: list[dict], clips: list[dict], queues: list[dict], snap: dict, now: datetime,
+           shown_films: list[dict] = ()) -> list[str]:
     out = []
     made = snap.get("generated_at")
     if not made:
@@ -242,7 +298,8 @@ def alerts(videos: list[dict], clips: list[dict], queues: list[dict], snap: dict
     out += [f"فيديو واقف في التحميل: {clean(v['title'])}" for v in stuck_downloads(videos, snap)]
     out += [f"فيديو فشل نشره: {clean(v['title'])}" for v in videos if v["process_status"] == "failed"]
     missing = set(snap.get("missing_clips") or ())
-    out += [f"مقطع بلا ملف: {clean(c['title'])}" for c in clips if c["priority"] >= 1 and c["id"] in missing]
+    out += [f"فيلم فشل نشره: {clean(f['title'])}" for f in shown_films if f["state"] == "failed"]
+    out += [f"فيلم بلا ملف: {clean(c['title'])}" for c in clips if c["priority"] >= 1 and c["id"] in missing]
 
     running = [q for q in queues if not q["paused"]]
     empty = [q["name"] for q in running if q["kind"] in ("lane", "motion") and not queue_rows(q, videos, clips)]
@@ -254,6 +311,49 @@ def alerts(videos: list[dict], clips: list[dict], queues: list[dict], snap: dict
             if ready < LOW_READY:
                 out.append(f"الدروس الجاهزة للنشر في الكتالوج العام: {ready}")
     return out
+
+
+# --- Site videos in no queue ---------------------------------------------------
+_COMMON = {"شرح", "كتاب", "من", "في", "الي", "للامام", "الامام", "الشيخ", "لفضيله"}
+
+
+def plain(text: str | None) -> str:
+    """For matching only: no harakat, one form of alef, ya and ta marbuta."""
+    text = "".join(c for c in unicodedata.normalize("NFD", text or "") if not unicodedata.combining(c))
+    return re.sub("[أإآٱ]", "ا", text.replace("ـ", "")).replace("ى", "ي").replace("ة", "ه").lower()
+
+
+def _numbers(title: str | None) -> list[int]:
+    return [int(n) for n in re.findall(r"\d+", title or "")]
+
+
+def site_rows(site_only: list[dict], videos: list[dict], queues: list[dict]) -> list[dict]:
+    """Site videos that are still in no queue, in lesson order, each with where it would go.
+
+    `add`: it can be queued. `same`: the series already has a lesson with this number. Lessons published from
+    our own files carry made-up ids (L-...), so the video id alone would let the same lesson out twice.
+    """
+    known = {i for v in videos for i in (v["youtube_id"], v["reupload_yt_id"])}
+    lanes = {slug for q in queues for slug in q["slugs"]}
+    slugs, lessons = {}, {}
+    for v in videos:
+        slugs.setdefault(clean(v["series"]), v["series_slug"])
+        if v["ord"]:
+            lessons.setdefault(v["series"], set()).add(v["ord"])
+    names = [(set(re.findall(r"[^\W\d_]+", plain(n))) - _COMMON, found) for n, found in lessons.items()]
+    out = []
+    for v in site_only:
+        if v["id"] in known:
+            continue
+        category = clean(v["category"])
+        words = set(re.findall(r"[^\W\d_]+", plain(category))) - _COMMON
+        numbers = set(_numbers(v["title"]))
+        slug = slugs.get(category) or v.get("slug")
+        same = any(words and n and (words <= n or n <= words) and numbers & found for n, found in names)
+        # a row without its lesson number would jump the order of an archive lane
+        ready = bool(category and slug and v.get("src_id")) and slug not in lanes
+        out.append({**v, "category": category, "slug": slug, "same": same, "add": ready and not same})
+    return sorted(out, key=lambda v: (v["category"], _numbers(v["title"]) or [0], v["id"]))
 
 
 # --- Text -------------------------------------------------------------------

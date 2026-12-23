@@ -1,14 +1,12 @@
 """Dashboard numbers and queue order, checked against the workers' own code and SQL."""
-import ast
 import importlib
 import json
-import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from conftest import CATALOG_VIDEOS, REPO
+from conftest import make_video, new_schema, put
 
 import dashboard_snapshot as snapshot
 from src import overview
@@ -29,12 +27,8 @@ SNAP = {"slots": SLOTS, "generated_at": NOW.isoformat(), "errors": {}, "uploads_
 
 
 @pytest.fixture
-def catalog(tmp_path, monkeypatch):
-    con = sqlite3.connect(tmp_path / "abuhafs.db")
-    con.row_factory = sqlite3.Row
-    con.execute(CATALOG_VIDEOS)
-    con.execute("CREATE TABLE catalog_shorts (id INTEGER PRIMARY KEY, title TEXT, series TEXT, priority INTEGER, "
-                "status TEXT DEFAULT 'pending', mp4_path TEXT, cut_on_post INTEGER, created_at TEXT)")
+def catalog(db, tmp_path, monkeypatch):
+    con = db
     rows = [  # slug, ord, download, process
         ("zz-general", 0, "downloaded", "pending"), ("zz-general", 0, "downloaded", "pending"),
         ("aa-general", 5, "downloaded", "pending"), ("aa-general", 6, "downloaded", "failed"),
@@ -54,15 +48,7 @@ def catalog(tmp_path, monkeypatch):
                     [(1, "a", 0, "2026-01-01"), (2, "b", 1, "2026-03-01"), (3, "c", 1, "2026-02-01")])
     con.commit()
     monkeypatch.setattr(overview, "DATA_DIR", tmp_path)
-    yield con
-    con.close()
-
-
-def worker_sql(script, start):
-    """The SELECT as the worker's file has it, so a change there fails here."""
-    tree = ast.parse((REPO / "scripts" / script).read_text("utf-8"))
-    return next(n.value for n in ast.walk(tree)
-                if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith(start))
+    return con
 
 
 def test_buckets_put_every_row_in_one_place(catalog):
@@ -73,45 +59,66 @@ def test_buckets_put_every_row_in_one_place(catalog):
     assert sum(s["total"] for s in overview.per_series(videos)) == len(videos)
 
 
-def test_coming_slots_equal_what_the_workers_take(catalog, tmp_path, monkeypatch, capsys):
-    """Replay the day: each slot runs the real lane feeder and the worker's own SELECT."""
-    queues = overview.parse_queues(SLOTS)
-    slots = overview.coming_slots(queues, *overview.read_rows(), NOW)
-    assert len(slots) == 9
-
-    feed = importlib.import_module("local_feed")
-    monkeypatch.setattr(feed, "DB", tmp_path / "abuhafs.db")
-    monkeypatch.setattr(feed, "WORKSPACE", tmp_path / "workspace")
-    monkeypatch.setattr(feed, "loader_download", lambda yt, dest: dest.write_bytes(b"x") and {"bytes": 1})
-    ready_sql = worker_sql("catalog_full_worker.py", "SELECT * FROM catalog_videos WHERE download_status='downloaded'")
-    order_sql = worker_sql("catalog_full_worker.py", " ORDER BY series_slug")
-    clips_sql = worker_sql("shorts_dispatcher.py", "SELECT * FROM catalog_shorts WHERE status='pending'")
-    lanes = {q["name"]: q["slugs"] for q in queues}
-
-    for slot in slots:
-        slug, args = "", ()
-        if slot["kind"] == "motion":
-            row = catalog.execute(clips_sql, (1,)).fetchone()
-        else:
-            if slot["kind"] == "lane":
-                monkeypatch.setattr(sys, "argv", ["local_feed.py", *lanes[slot["queue"]]])
-                capsys.readouterr()
-                feed.main()
-                slug = capsys.readouterr().out.strip()
-                args = (slug,)
-            row = catalog.execute(ready_sql + (" AND series_slug=?" if args else "") + order_sql, args).fetchone()
-        assert (slot["item"] or {}).get("id") == (row["id"] if row else None), slot
-        if row and slot["kind"] != "motion":
-            catalog.execute("UPDATE catalog_videos SET process_status='uploaded' WHERE id=?", (row["id"],))
-            catalog.commit()
+FILM_LINES = [f"0 {hour} * * * venv/bin/python scripts/shorts_dispatcher.py --limit 1 --min-priority 1 --slot {n}"
+              for n, hour in enumerate((20, 14, 17), 1)]
+DAYS = {
+    "nothing set": ({}, {}),
+    "order": ({}, {2: 2, 5: 1, 7: 3, 11: 9}),            # 7: a source lesson over the lane's local one
+    "catalog paused": ({"paused:catalog": "1"}, {2: 1}),
+    "lane paused": ({"paused:lane:lane-a": "1"}, {}),
+    "two films": ({"motion_per_day": "2"}, {}),
+    "three films, paused": ({"motion_per_day": "3", "paused:motion": "1"}, {}),
+}
 
 
-def test_downloads_order_equals_the_feeder(catalog):
-    queues = overview.parse_queues(SLOTS)
-    shown = overview.queue_rows(next(q for q in queues if q["kind"] == "downloads"), *overview.read_rows())
-    catalog.execute("UPDATE catalog_videos SET download_status='pending' WHERE download_status='failed'")
-    sql = worker_sql("catalog_download_worker.py", "SELECT * FROM catalog_videos") + " ORDER BY series_slug, ord, id"
-    assert [v["id"] for v in shown] == [r["id"] for r in catalog.execute(sql)] == [6, 5]
+@pytest.mark.parametrize("day", DAYS)
+def test_coming_slots_equal_what_the_workers_take(catalog, run, day):
+    """Replay the day: every line of the crontab runs the worker's real main()."""
+    user, priorities = DAYS[day]
+    if day != "nothing set":
+        new_schema(catalog)
+        for key, value in user.items():
+            put(catalog, key, value)
+        catalog.executemany("UPDATE catalog_videos SET priority=? WHERE id=?", [(p, i) for i, p in priorities.items()])
+        catalog.commit()
+    every_slot = snapshot.crontab_slots("\n".join([line for line in CRONTAB if "--min-priority" not in line] + FILM_LINES))
+    with overview.connect() as con:
+        queues = overview.parse_queues(every_slot, overview.user_controls(con))
+        shown = {(s["at"].hour, s["kind"], s["queue"]): s["item"] for s in overview.coming_slots(queues, *overview.rows(con), NOW)}
+    assert shown
+    names = {q["key"]: q["name"] for q in queues}
+
+    for minute in range(24 * 60):
+        at = NOW + timedelta(minutes=minute + 1)
+        for s in every_slot:
+            if s["paused"] or s["script"] == "feed_and_advance.sh" or not overview.cron_match(s["times"], at):
+                continue
+            if s["script"] == "shorts_dispatcher.py":
+                took, key = run("shorts", "--limit", "1", "--min-priority", "1", "--slot", str(s["slot"]))[:1], "motion"
+                catalog.executemany("UPDATE catalog_shorts SET status='posted' WHERE id=?", [(i,) for i in took])
+                catalog.commit()
+            elif s["slugs"]:
+                slug, key = run("feed", *s["slugs"]), f"lane:{s['slugs'][0]}"
+                took = run("full", "--series", slug, "--limit", "1") if slug else []
+            else:
+                took, key = run("full", "--limit", "1"), "catalog"
+            item = shown.pop((at.hour, key.split(":")[0], names[key]), None)
+            assert [item["id"]] == took if item else took == [], (day, at, key)
+    assert not shown
+
+
+def test_downloads_order_equals_the_worker(catalog, run):
+    new_schema(catalog)
+    for first in (6, 5):
+        catalog.execute("UPDATE catalog_videos SET priority=priority+? WHERE id=?", (first, first))
+        catalog.commit()
+        queues = overview.parse_queues(SLOTS)
+        shown = overview.queue_rows(next(q for q in queues if q["kind"] == "downloads"), *overview.read_rows())
+        catalog.execute("UPDATE catalog_videos SET download_status='pending' WHERE id IN (5,6)")   # as the feeder does
+        catalog.commit()
+        assert [v["youtube_id"] for v in shown] == run("download")
+        catalog.execute("UPDATE catalog_videos SET download_status='failed', priority=0 WHERE id=6")
+        catalog.execute("UPDATE catalog_videos SET download_status='pending', priority=0 WHERE id=5")
 
 
 def test_broken_file_holds_its_lane(catalog):
@@ -134,7 +141,7 @@ def test_alerts(catalog):
     assert lines(disk={"free": 19 * overview.GB})[0] == "المساحة الفارغة على السيرفر: 19.0 ج.ب"
     failing = {"video-6": {"count": 3}, "video-5": {"count": 2}, "video-9": {"count": 50}}
     assert lines(failing=failing)[0] == "فيديو واقف في التحميل: درس 6 <script>"
-    assert "مقطع بلا ملف: b" in lines(missing_clips=[1, 2])
+    assert "فيلم بلا ملف: b" in lines(missing_clips=[1, 2])
 
 
 def test_paused_queue_and_cron_times():
@@ -179,7 +186,7 @@ def test_snapshot_holds_no_command_or_secret(tmp_path, monkeypatch):
     assert not any(word in text for word in ("hush", "inlinekey", "TOKEN", "curl", ">>"))
     saved = json.loads(text)
     assert saved["slots"][0] == {"paused": False, "times": ["0", "1", "*", "*", "*"], "script": "local_lane.sh",
-                                 "slugs": ["lane-a", "lane-b"], "limit": 1, "min_priority": 0}
+                                 "slugs": ["lane-a", "lane-b"], "limit": 1, "min_priority": 0, "slot": 0}
     assert saved["slots"][1]["limit"] == 2 and saved["failing"] == {"ccc": {"count": 3, "reason": ""}}
     assert saved["errors"]["site_only"] == "CalledProcessError"
     assert out.stat().st_mode & 0o777 == 0o640
@@ -195,6 +202,84 @@ def test_failed_source_keeps_its_last_value(tmp_path, monkeypatch):
     saved = json.loads(out.read_text())
     assert saved["slots"] == ["old"] and saved["site_only"] == [1]
     assert {"slots", "site_only", "failing"} <= set(saved["errors"]) and saved["disk"]["free"] > 0
+
+
+def test_automatic_cuts_leave_paused_films():
+    line = "0 11 * * * venv/bin/python scripts/shorts_dispatcher.py --limit 1"
+    clips = [{"id": 2, "priority": 1}, {"id": 1, "priority": 0}]
+    for user, first in (({}, 2), ({"paused:motion": "1"}, 1)):
+        queues = overview.parse_queues(snapshot.crontab_slots(line), user)
+        assert overview.coming_slots(queues, [], clips, NOW)[0]["item"]["id"] == first
+
+
+def test_views(catalog, tmp_path, monkeypatch):
+    catalog.execute("UPDATE catalog_videos SET reupload_yt_id='lesson-'||id WHERE process_status='uploaded'")
+    catalog.execute("UPDATE catalog_videos SET updated_at='2020-01-01' WHERE id=12")
+    catalog.execute("UPDATE catalog_shorts SET status='posted', yt_short_id='film' WHERE id=2")
+    catalog.execute("UPDATE catalog_shorts SET status='posted', yt_short_id='cut' WHERE id=1")
+    catalog.executemany("INSERT INTO catalog_videos (youtube_id, process_status, reupload_yt_id) VALUES (?,'uploaded',?)",
+                        [(f"x{i}", f"x{i}") for i in range(60)])
+    catalog.commit()
+    config = tmp_path / "config.json"
+    config.write_text('{"youtube_data_api_key": "hush"}')
+    asked = []
+
+    def youtube(ids, key):
+        assert key == "hush" and len(ids) <= 50
+        asked.extend(ids)
+        return {"items": [{"id": i, "statistics": {"viewCount": "7"} if i != "x1" else {}} for i in ids if i != "x0"]}
+    monkeypatch.setattr(snapshot, "ask_youtube", youtube)
+    views = snapshot.views(tmp_path / "abuhafs.db", config)
+    assert set(asked) == {"film", "lesson-9", *(f"x{i}" for i in range(60))}
+    assert views["film"] == 7 and views["x1"] == 0 and "x0" not in views
+
+
+def test_views_error_never_holds_the_key(catalog, tmp_path, monkeypatch, capsys):
+    (tmp_path / "config.json").write_text('{"youtube_data_api_key": "hush"}')
+
+    def youtube(ids, key):
+        raise OSError(f"https://x/?key={key}")
+    monkeypatch.setattr(snapshot, "ask_youtube", youtube)
+    out = tmp_path / "snapshot.json"
+    monkeypatch.setattr(sys, "argv", ["x", "--out", str(out), "--logs", str(tmp_path), "--db", str(tmp_path / "abuhafs.db"),
+                                      "--crontab", str(tmp_path / "no"), "--site", str(tmp_path / "no"),
+                                      "--root", str(tmp_path), "--config", str(tmp_path / "config.json")])
+    catalog.execute("UPDATE catalog_shorts SET status='posted', yt_short_id='film' WHERE id=2")
+    catalog.commit()
+    snapshot.main()
+    assert json.loads(out.read_text())["errors"]["views"] == "OSError"
+    assert "hush" not in out.read_text() + capsys.readouterr().out
+
+
+def test_film_length_is_kept_after_the_file_is_deleted(catalog, tmp_path):
+    film = make_video(tmp_path / "film.mp4", seconds=3, size="64x64")
+    catalog.execute("UPDATE catalog_shorts SET mp4_path=? WHERE id=2", (str(film),))
+    catalog.commit()
+    first = snapshot.film_seconds(tmp_path / "abuhafs.db", tmp_path, {})
+    assert first == {"2": 3}                                   # 3 has no file, 1 is not a film
+    film.unlink()
+    assert snapshot.film_seconds(tmp_path / "abuhafs.db", tmp_path, first) == first
+
+
+def test_site_videos(catalog):
+    text = "\n".join("\t".join(r) for r in (
+        ("new-2", "8", "5", "سلسلة جديدة", "new-series", "0", "60", "t.jpg", "الدرس ( 10 )"),
+        ("new-1", "7", "5", "سلسلة جديدة", "new-series", "0", "60", "t.jpg", "الدرس ( 9 )"),
+        ("ours", "9", "6", "فضائل الصحابة", "c", "0", "", "", "فضائل الصحابة [ 4 ]"),
+        ("fresh", "10", "6", "فضائل الصحابة", "c", "0", "", "", "فضائل الصحابة [ 5 ]"),
+        ("alone", "11", "", "", "", "0", "", "", "بلا قسم"),
+        ("lane", "12", "7", "lane-a", "x", "0", "", "", "درس"),
+        ("video-5", "13", "5", "سلسلة جديدة", "new-series", "0", "", "", "queued since the snapshot")))
+    catalog.execute("INSERT INTO catalog_videos (youtube_id, title, series, series_slug, ord) "
+                    "VALUES ('L-local-4', 'درس 4', 'شرح كتاب فضائل الصحابة من صحيح البخاري', 'local-f', 4)")
+    catalog.commit()
+    videos, _ = overview.read_rows()
+    rows = overview.site_rows(snapshot.site_videos(text), videos, overview.parse_queues(SLOTS))
+    assert [v["id"] for v in rows if v["add"]] == ["new-1", "new-2", "fresh"]      # lesson 9 before 10
+    assert [v["id"] for v in rows if v["same"]] == ["ours"]
+    assert "video-5" not in {v["id"] for v in rows}
+    old = [{"id": "new-1", "category": "سلسلة جديدة", "title": "x"}]               # a snapshot from before this change
+    assert not overview.site_rows(old, videos, [])[0]["add"]
 
 
 @pytest.fixture
