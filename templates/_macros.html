@@ -21,6 +21,14 @@
 </table>
 {% endmacro %}
 
+{% macro queue_items(items) %}
+<ol>
+  {% for item in items %}
+  <li>{{ item_cell(item) }}{% if item.stuck %}<span class="bad">واقف في التحميل{% if item.stuck != true %}: {{ item.stuck }}{% endif %}</span>{% endif %}</li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+
 {% macro bar(counts) %}
 <span class="bar" aria-hidden="true">{% for key, n in counts.items() if n %}<i class="b-{{ key }}" style="flex-grow:{{ n }}"></i>{% endfor %}</span>
 {% endmacro %}

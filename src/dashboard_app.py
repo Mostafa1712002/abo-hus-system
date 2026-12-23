@@ -417,6 +417,7 @@ def home(request: Request, user: User = Depends(current_user)):
         peak=max([x["count"] for x in days] + [1]),
         disk=snap.get("disk"), low_disk=overview.LOW_DISK,
         folders=[(FOLDER_NAMES.get(n, n), size) for n, size in folders if size >= overview.GB / 10],
+        films_made=f"{pc['films_made']:,}" if isinstance(pc.get("films_made"), int) else "",
         films=" من ".join(films), films_gb=f"{pc['gb']:.1f} ج.ب" if isinstance(pc.get("gb"), (int, float)) else "",
     )
 
@@ -439,8 +440,8 @@ def queue_page(request: Request, user: User = Depends(current_user)):
             if per_day:
                 facts = [f"يوميًّا: {per_day}", f"يكفي: {overview.days_text(-(-len(rows) // per_day))}"]
         items = [] if q["paused"] else [
-            {**r, "stuck": q["kind"] == "downloads" and stuck.get(r["id"])} for r in rows[:10]]
-        queues.append({"name": q["name"], "paused": q["paused"], "count": len(rows), "facts": facts, "items": items})
+            {**r, "stuck": q["kind"] == "downloads" and stuck.get(r["id"])} for r in rows[:25]]
+        queues.append({"name": q["name"], "paused": q["paused"], "count": len(rows), "facts": facts, "next": items})
     return _page(request, "queue.html", slots=_slot_rows(d), queues=queues)
 
 

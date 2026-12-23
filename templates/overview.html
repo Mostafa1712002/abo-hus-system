@@ -18,12 +18,13 @@
     {% for key, n in counts.items() %}
     <li><a href="/inventory?state={{ key }}"><i class="dot b-{{ key }}"></i>{{ buckets[key] }} <b>{{ "{:,}".format(n) }}</b></a></li>
     {% endfor %}
-    <li><a href="/inventory#site"><i class="dot b-site"></i>على الموقع فقط <b>{{ "{:,}".format(site_count) }}</b></a></li>
   </ul>
   <dl class="facts">
     <div><dt>المتبقي للنشر</dt><dd>{{ remaining }}</dd></div>
     {% if left %}<div><dt>ينتهي خلال</dt><dd>{{ left }}</dd></div>{% endif %}
+    {% if site_count %}<div><dt><a href="/inventory#site">على الموقع فقط</a></dt><dd>{{ site_count }}</dd></div>{% endif %}
     {% if films %}<div><dt>أفلام جاهزة</dt><dd>{{ films }}</dd></div>{% endif %}
+    {% if films_made %}<div><dt>أفلام منتَجة</dt><dd>{{ films_made }}</dd></div>{% endif %}
   </dl>
 </section>
 
@@ -38,7 +39,7 @@
       <h2 id="h-days">الدروس المنشورة يوميًّا</h2>
       <ol class="columns" style="--max:{{ peak }}">
         {% for d in days %}
-        <li title="{{ d.label }}: {{ d.count }}"><b>{{ d.count }}</b><i style="--n:{{ d.count }}"></i><span>{{ d.date.day }}/{{ d.date.month }}</span></li>
+        <li title="{{ d.label }}: {{ d.count }}"><b>{{ d.count }}</b><i style="--n:{{ d.count }}"></i><span>{{ d.date.day }}</span></li>
         {% endfor %}
       </ol>
     </section>
@@ -47,7 +48,7 @@
     <section aria-labelledby="h-space">
       <h2 id="h-space">المساحة</h2>
       {% if disk %}
-      <p class="space">فارغ <b>{{ disk.free | gb }}</b> من {{ disk.total | gb }}</p>
+      <p class="space">الفارغ <b>{{ disk.free | gb }}</b> من {{ disk.total | gb }}</p>
       <span class="meter{% if disk.free < low_disk %} low{% endif %}" aria-hidden="true"><i style="width:{{ (100 * disk.used / disk.total) | round(1) }}%"></i></span>
       {% endif %}
       <table class="plain">

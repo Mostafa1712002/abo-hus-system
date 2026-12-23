@@ -217,15 +217,20 @@ def client(catalog, tmp_path, monkeypatch):
 PAGES = ("/", "/queue", "/inventory", "/inventory/lane-a")
 
 
-def test_pages_need_login_and_escape_titles(client):
+def test_pages_need_login_and_escape_titles(client, tmp_path):
     for page in (*PAGES, "/catalog"):
         r = client.get(page)
         assert r.status_code == 303 and r.headers["location"].startswith("/login"), page
     client.post("/login", data={"email": "t@example.com", "password": "pw"})
-    for page in PAGES:
-        r = client.get(page)                  # no snapshot file yet: the pages still open
-        assert r.status_code == 200, page
-        assert "<script>" not in r.text.replace("<script>\n", "", 1), page
+    for snap in (None, SNAP):                 # before the first snapshot the pages still open
+        if snap:
+            (tmp_path / "dashboard").mkdir()
+            (tmp_path / "dashboard" / "snapshot.json").write_text(json.dumps(snap), "utf-8")
+        for page in PAGES:
+            r = client.get(page)
+            assert r.status_code == 200, page
+            assert "<script>" not in r.text, page
+    assert "الأرشيف 1" in client.get("/queue").text
     assert "درس 8 &lt;script&gt;" in client.get("/inventory/lane-a").text
     assert client.get("/catalog").headers["location"] == "/inventory"
     assert client.get("/inventory/nothing").status_code == 404

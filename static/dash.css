@@ -47,7 +47,6 @@
 .dash .b-archive { background: var(--archive); }
 .dash .b-source { background: var(--source); }
 .dash .b-skipped { background: var(--skipped); }
-.dash .b-site { box-shadow: inset 0 0 0 2px var(--source); }
 .dash .dot { display: inline-block; width: .625rem; height: .625rem; margin-inline-end: .4rem; border-radius: 2px; }
 .dash .counts { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin-bottom: 1rem; }
 .dash .counts a { text-decoration: none; }
@@ -63,7 +62,8 @@
   font-weight: 400; border-bottom: 1px solid var(--line); }
 .dash th:last-child, .dash td:last-child { padding-inline-end: 0; }
 .dash thead th { color: var(--soft); font-size: .8125rem; white-space: nowrap; }
-.dash .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dash .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dash .plain .num { text-align: end; }
 .dash .zero { color: #61748f; }
 .dash tbody tr:hover > * { background: var(--raise); }
 .dash .slots .day th { padding-top: .9rem; color: var(--gold); font-weight: 700; background: none; }
@@ -87,7 +87,8 @@
 /* Queues */
 .dash .q { margin-bottom: 1.75rem; }
 .dash .q h2 { margin-bottom: .1rem; }
-.dash .q ol { counter-reset: row; }
+.dash .q { counter-reset: row; }
+.dash .q details { border: 0; border-top: 1px solid var(--line); }
 .dash .q li { position: relative; padding: .4rem 0; padding-inline-start: 1.75rem; border-top: 1px solid var(--line); counter-increment: row; }
 .dash .q li::before { content: counter(row); position: absolute; inset-inline-start: 0; color: var(--soft); font-variant-numeric: tabular-nums; }
 
@@ -119,9 +120,13 @@
   .dash .slots tr:not(.day) { display: grid; grid-template-columns: 5rem 1fr; padding: .4rem 0; border-bottom: 1px solid var(--line); }
   .dash .slots td { padding: 0; border: 0; width: auto; }
   .dash .slots .time { grid-row: span 2; }
-  .dash .series thead th.num:nth-child(n+4), .dash .series td.num:nth-child(n+4) { display: none; }
+  .dash .c-ready, .dash .c-archive, .dash .c-source, .dash .c-skipped { display: none; }
   .dash .series[data-state="ready"] .c-ready, .dash .series[data-state="archive"] .c-archive,
   .dash .series[data-state="source"] .c-source, .dash .series[data-state="skipped"] .c-skipped { display: table-cell; }
   .dash .series tbody th { width: auto; }
-  .dash .state { width: 8.5rem; }
+  .dash .lessons thead { display: none; }
+  .dash .lessons tr { display: grid; grid-template-columns: 1fr auto; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+  .dash .lessons th, .dash .lessons td { padding: 0; border: 0; width: auto; }
+  .dash .lessons th { grid-column: 1 / -1; }
+  .dash .lessons .state { color: var(--soft); }
 }
