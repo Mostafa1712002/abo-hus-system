@@ -15,6 +15,7 @@ from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from src import controls
@@ -280,36 +281,50 @@ def last_download(videos: list[dict]) -> datetime | None:
 
 
 def alerts(videos: list[dict], clips: list[dict], queues: list[dict], snap: dict, now: datetime,
-           shown_films: list[dict] = ()) -> list[str]:
+           shown_films: list[dict] = ()) -> list[tuple[str, str]]:
+    """(line, page where it is dealt with), the worst first."""
     out = []
+
+    def add(text: str, page: str = "") -> None:
+        out.append((text, page))
+
+    def lesson(v: dict) -> str:
+        return f"/inventory/{quote(v['series_slug'] or '', safe='')}#v{v['id']}"
     made = snap.get("generated_at")
     if not made:
-        out.append("لا توجد بيانات عن المواعيد والمساحة")
+        add("لا توجد بيانات عن المواعيد والمساحة")
     elif now - datetime.fromisoformat(made) > STALE_AFTER:
-        out.append(f"آخر تحديث للبيانات: {cairo_time(datetime.fromisoformat(made), now)}")
+        add(f"آخر تحديث للبيانات: {cairo_time(datetime.fromisoformat(made), now)}")
     failed = [_SOURCES[f] for f in snap.get("errors") or {} if f in _SOURCES]
     if failed:
-        out.append("تعذّر تحديث: " + "، ".join(failed))
+        add("تعذّر تحديث: " + "، ".join(failed))
 
     free = (snap.get("disk") or {}).get("free")
     if free is not None and free < LOW_DISK:
-        out.append(f"المساحة الفارغة على السيرفر: {gb(free)}")
+        add(f"المساحة الفارغة على السيرفر: {gb(free)}")
 
-    out += [f"فيديو واقف في التحميل: {clean(v['title'])}" for v in stuck_downloads(videos, snap)]
-    out += [f"فيديو فشل نشره: {clean(v['title'])}" for v in videos if v["process_status"] == "failed"]
+    for v in videos:
+        if v["process_status"] == "failed":
+            add(f"فيديو فشل نشره: {clean(v['title'])}", lesson(v))
+    for f in shown_films:
+        if f["state"] == "failed":
+            add(f"فيلم فشل نشره: {clean(f['title'])}", "/films?state=failed")
+    for v in stuck_downloads(videos, snap):
+        add(f"فيديو واقف في التحميل: {clean(v['title'])}", lesson(v))
     missing = set(snap.get("missing_clips") or ())
-    out += [f"فيلم فشل نشره: {clean(f['title'])}" for f in shown_films if f["state"] == "failed"]
-    out += [f"فيلم بلا ملف: {clean(c['title'])}" for c in clips if c["priority"] >= 1 and c["id"] in missing]
+    for c in clips:
+        if c["priority"] >= 1 and c["id"] in missing:
+            add(f"فيلم بلا ملف: {clean(c['title'])}", "/films")
 
     running = [q for q in queues if not q["paused"]]
     empty = [q["name"] for q in running if q["kind"] in ("lane", "motion") and not queue_rows(q, videos, clips)]
     if empty:
-        out.append("قوائم فارغة: " + "، ".join(empty))
+        add("قوائم فارغة: " + "، ".join(empty), "/queue")
     for q in running:
         if q["kind"] == "catalog":
             ready = len(queue_rows(q, videos, clips))
             if ready < LOW_READY:
-                out.append(f"الدروس الجاهزة للنشر في الكتالوج العام: {ready}")
+                add(f"الدروس الجاهزة للنشر في الكتالوج العام: {ready}", "/queue")
     return out
 
 
@@ -377,6 +392,10 @@ def counted(n: int, one: str, two: str, few: str, many: str) -> str:
 
 def days_text(n: int) -> str:
     return counted(n, "يوم", "يومان", "أيام", "يومًا")
+
+
+def lessons_text(n: int) -> str:
+    return counted(n, "درس", "درسان", "دروس", "درسًا")
 
 
 def clock(at: datetime) -> str:

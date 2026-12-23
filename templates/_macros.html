@@ -3,14 +3,14 @@
 {% else %}<span class="none">لا يوجد جاهز</span>{% endif %}
 {% endmacro %}
 
-{% macro slot_table(slots) %}
+{% macro slot_table(slots, day="") %}
 <table class="slots">
   <thead><tr><th scope="col">الموعد</th><th scope="col">القائمة</th><th scope="col">العنوان</th></tr></thead>
-  {% for day in slots | groupby("date") %}
+  {% for group in slots | groupby("date") %}
   <tbody>
-    <tr class="day"><th colspan="3" scope="rowgroup">{{ day.list[0].day }}</th></tr>
-    {% for s in day.list %}
-    <tr>
+    {% if group.list[0].day != day %}<tr class="day"><th colspan="3" scope="rowgroup">{{ group.list[0].day }}</th></tr>{% endif %}
+    {% for s in group.list %}
+    <tr{% if not s.item %} class="empty"{% endif %}>
       <td class="time">{{ s.clock }}</td>
       <td class="queue">{{ s.queue }}</td>
       <td class="item">{{ item_cell(s.item) }}</td>
@@ -21,14 +21,48 @@
 </table>
 {% endmacro %}
 
-{% macro queue_items(items) %}
-<ol>
-  {% for item in items %}
-  <li>{{ item_cell(item) }}{% if item.stuck %}<span class="bad">واقف في التحميل{% if item.stuck != true %}: {{ item.stuck }}{% endif %}</span>{% endif %}</li>
-  {% endfor %}
-</ol>
+{# One button = one form, so it works without JavaScript #}
+{% macro act(action, label, back, place="", item="", value="", kind="", about="") %}
+<form method="post" action="/do/{{ action }}">
+  {% if place %}<input type="hidden" name="place" value="{{ place }}">{% endif %}
+  {% if item %}<input type="hidden" name="item" value="{{ item }}">{% endif %}
+  {% if value %}<input type="hidden" name="value" value="{{ value }}">{% endif %}
+  <input type="hidden" name="back" value="{{ back }}">
+  <button{% if kind %} class="{{ kind }}"{% endif %}{% if about %} aria-label="{{ label }}: {{ about | clean }}"{% endif %}>{{ label }}</button>
+</form>
+{% endmacro %}
+
+{# The question opens in place; the second button does it #}
+{% macro ask(action, label, question, back, place="", item="") %}
+<details class="ask" name="ask">
+  <summary>{{ label }}</summary>
+  <div><p>{{ question }}</p>{{ act(action, label, back, place=place, item=item, kind="danger") }}</div>
+</details>
+{% endmacro %}
+
+{% macro films_a_day_form(now, back) %}
+<form method="post" action="/do/per-day" class="pick" role="group" aria-label="أفلام في اليوم">
+  <span>أفلام في اليوم</span>
+  <input type="hidden" name="back" value="{{ back }}">
+  {% for n in "123" %}<button name="value" value="{{ n }}" aria-pressed="{{ 'true' if n == now else 'false' }}">{{ n }}</button>{% endfor %}
+</form>
 {% endmacro %}
 
 {% macro bar(counts) %}
-<span class="bar" aria-hidden="true">{% for key, n in counts.items() if n %}<i class="b-{{ key }}" style="flex-grow:{{ n }}"></i>{% endfor %}</span>
+<span class="bar" aria-hidden="true">{% for key, n in counts.items() if n %}<i class="b-{{ key }}" style="flex-grow:{{ n }}" title="{{ n | num }}"></i>{% endfor %}</span>
+{% endmacro %}
+
+{% macro poster(f) %}
+<a class="poster" href="{{ f.video }}"{% if f.state == "published" %} target="_blank" rel="noopener"{% else %} data-play="{{ f.title | clean }}"{% endif %}>
+  <img src="{{ f.picture }}" alt="{{ f.title | clean }}" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+  {% if f.seconds %}<span class="len">{{ f.seconds | minutes }}</span>{% endif %}
+  {% if f.order %}<span class="order">{{ f.order }}</span>{% endif %}
+</a>
+{% endmacro %}
+
+{% macro player() %}
+<dialog id="player" aria-labelledby="player-title">
+  <form method="dialog"><h2 id="player-title"></h2><button>إغلاق</button></form>
+  <video controls playsinline preload="none"></video>
+</dialog>
 {% endmacro %}

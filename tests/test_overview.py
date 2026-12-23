@@ -133,14 +133,16 @@ def test_alerts(catalog):
     queues = overview.parse_queues(SLOTS)
 
     def lines(**changes):
-        return overview.alerts(videos, clips, queues, {**SNAP, **changes}, NOW)
+        return [text for text, _ in overview.alerts(videos, clips, queues, {**SNAP, **changes}, NOW)]
 
     assert lines() == ["فيديو فشل نشره: درس 4 <script>", "قوائم فارغة: الأرشيف 2"]
     old = (NOW - timedelta(hours=3, minutes=1)).isoformat()
     assert lines(generated_at=old)[0] == "آخر تحديث للبيانات: اليوم 7:29 ص"
     assert lines(disk={"free": 19 * overview.GB})[0] == "المساحة الفارغة على السيرفر: 19.0 ج.ب"
     failing = {"video-6": {"count": 3}, "video-5": {"count": 2}, "video-9": {"count": 50}}
-    assert lines(failing=failing)[0] == "فيديو واقف في التحميل: درس 6 <script>"
+    assert lines(failing=failing)[1] == "فيديو واقف في التحميل: درس 6 <script>"
+    assert "فيلم فشل نشره: x" in [t for t, _ in overview.alerts(videos, clips, queues, SNAP, NOW,
+                                                                 [{"state": "failed", "title": "x"}])]
     assert "فيلم بلا ملف: b" in lines(missing_clips=[1, 2])
 
 
@@ -290,6 +292,8 @@ def client(catalog, tmp_path, monkeypatch):
     from src import db
     engine = db.init_db(tmp_path / "abuhafs.db")
     monkeypatch.setattr(db, "init_db", lambda *a: engine)
+    monkeypatch.setenv("ABUHAFS_SHORTS_DIR", str(tmp_path / "shorts"))
+    monkeypatch.setenv("ABUHAFS_MEDIA_ROOT", str(tmp_path / "media"))
     sys.modules.pop("src.dashboard_app", None)
     app = importlib.import_module("src.dashboard_app").app
     with db.get_session_factory(engine)() as s:
@@ -299,14 +303,15 @@ def client(catalog, tmp_path, monkeypatch):
     sys.modules.pop("src.dashboard_app", None)
 
 
-PAGES = ("/", "/queue", "/inventory", "/inventory/lane-a")
+PAGES = ("/", "/queue", "/films", "/films?state=published", "/inventory", "/inventory/lane-a", "/actions", "/logs", "/media")
 
 
 def test_pages_need_login_and_escape_titles(client, tmp_path):
-    for page in (*PAGES, "/catalog"):
+    for page in (*PAGES, "/catalog", "/films/2/video", "/films/2/picture"):
         r = client.get(page)
         assert r.status_code == 303 and r.headers["location"].startswith("/login"), page
-    client.post("/login", data={"email": "t@example.com", "password": "pw"})
+    r = client.post("/login", data={"email": "t@example.com", "password": "pw", "next": "//evil.example"})
+    assert r.headers["location"] == "/"
     for snap in (None, SNAP):                 # before the first snapshot the pages still open
         if snap:
             (tmp_path / "dashboard").mkdir()
@@ -317,5 +322,6 @@ def test_pages_need_login_and_escape_titles(client, tmp_path):
             assert "<script>" not in r.text, page
     assert "الأرشيف 1" in client.get("/queue").text
     assert "درس 8 &lt;script&gt;" in client.get("/inventory/lane-a").text
-    assert client.get("/catalog").headers["location"] == "/inventory"
+    for old in ("/catalog", "/series", "/series/a b", "/video/x"):
+        assert client.get(old).headers["location"] == "/inventory"
     assert client.get("/inventory/nothing").status_code == 404

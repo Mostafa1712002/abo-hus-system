@@ -1,8 +1,10 @@
 {% set path = request.url.path %}
-{% if not dash %}<link rel="stylesheet" href="/static/dash.css?v=1">{% endif %}
-<nav class="topnav" aria-label="القائمة">
-  {% for href, label in [("/", "الرئيسية"), ("/queue", "قائمة النشر"), ("/inventory", "المخزون"), ("/series", "السلاسل"), ("/media", "المكتبة"), ("/logs", "السجلات")] %}
-  <a href="{{ href }}"{% if path == href or (href != "/" and path.startswith(href + "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
-  {% endfor %}
-  <a href="/logout" class="topnav-out">خروج</a>
-</nav>
+<header class="top">
+  <a class="brand" href="/"><img src="/static/logo.png" alt="" width="36" height="36"><span>{{ channel_name }}</span></a>
+  <nav aria-label="القائمة">
+    {% for href, label in [("/", "الرئيسية"), ("/queue", "قائمة النشر"), ("/films", "الأفلام"), ("/inventory", "المخزون"), ("/media", "المكتبة"), ("/actions", "الإجراءات"), ("/logs", "السجلات")] %}
+    <a href="{{ href }}"{% if path == href or (href != "/" and path.startswith(href + "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    <a class="out" href="/logout"{% if user_name %} title="{{ user_name }}"{% endif %}>خروج</a>
+  </nav>
+</header>

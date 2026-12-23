@@ -1,9 +1,24 @@
 {% extends "_layout.html" %}
-{% from "_macros.html" import slot_table, queue_items %}
+{% from "_macros.html" import slot_table, item_cell, act, films_a_day_form %}
 {% block title %}قائمة النشر{% endblock %}
+{% macro items(q, rows) %}
+<ol>
+  {% for item in rows %}
+  <li>
+    <div>{{ item_cell(item) }}{% if item.stuck %}<span class="bad">واقف في التحميل{% if item.stuck != true %}: {{ item.stuck }}{% endif %}</span>{% endif %}</div>
+    {% if admin %}
+    <div class="do">
+      {% if item.front %}{{ act("front", "إلى المقدمة", back, place=q.key, item=item.id, about=item.title) }}{% endif %}
+      {{ act("skip", "استبعاد", back, place=q.key, item=item.id, about=item.title) }}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% endmacro %}
 {% block main %}
 <h1>قائمة النشر</h1>
-<div class="cols">
+<div class="cols wide-end">
   <section aria-labelledby="h-day">
     <h2 id="h-day">الـ 24 ساعة القادمة</h2>
     {% if slots %}{{ slot_table(slots) }}{% else %}<p class="none">لا توجد مواعيد</p>{% endif %}
@@ -11,12 +26,20 @@
 
   <div>
     {% for q in queues %}
-    <section class="q" aria-labelledby="q-{{ loop.index }}">
-      <h2 id="q-{{ loop.index }}">{{ q.name }} <span class="n">{{ "{:,}".format(q.count) }}</span>{% if q.paused %} <span class="tag">متوقفة</span>{% endif %}</h2>
+    <section class="q{% if q.paused %} off{% endif %}" id="{{ q.key | replace(':', '-') }}" aria-labelledby="q-{{ loop.index }}">
+      <div class="head">
+        <h2 id="q-{{ loop.index }}">{% if q.kind == "motion" %}<a href="/films">{{ q.name }}</a>{% else %}{{ q.name }}{% endif %} <span class="n">{{ q.count | num }}</span>{% if q.paused %} <span class="tag">متوقفة</span>{% endif %}</h2>
+        {% if admin %}
+        <div class="do">
+          {% if q.kind == "motion" %}{{ films_a_day_form(films_a_day, back) }}{% endif %}
+          {% if not q.cron_off %}{% if q.paused %}{{ act("resume", "تشغيل", back, place=q.key, kind="gold", about=q.name) }}{% else %}{{ act("pause", "إيقاف", back, place=q.key, about=q.name) }}{% endif %}{% endif %}
+        </div>
+        {% endif %}
+      </div>
       {% if q.facts %}<p class="meta">{{ q.facts | join(" · ") }}</p>{% endif %}
       {% if q.next %}
-      {{ queue_items(q.next[:5]) }}
-      {% if q.next | length > 5 %}<details><summary>المزيد</summary>{{ queue_items(q.next[5:]) }}</details>{% endif %}
+      {{ items(q, q.next[:5]) }}
+      {% if q.next | length > 5 %}<details><summary>المزيد</summary>{{ items(q, q.next[5:]) }}</details>{% endif %}
       {% elif not q.count %}<p class="none">فارغة</p>{% endif %}
     </section>
     {% endfor %}

@@ -1,0 +1,2 @@
+{% for mark, line in lines %}<span{% if mark %} class="{{ mark }}"{% endif %}>{{ line }}
+</span>{% else %}<span class="none">فارغ</span>{% endfor %}

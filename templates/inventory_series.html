@@ -1,21 +1,37 @@
 {% extends "_layout.html" %}
-{% from "_macros.html" import bar %}
+{% from "_macros.html" import bar, act, ask %}
 {% block title %}{{ series.name | clean }}{% endblock %}
 {% block main %}
 <p class="back"><a href="/inventory">المخزون</a></p>
-<h1><bdi>{{ series.name | clean }}</bdi> <span class="n">{{ series.total }}</span></h1>
+<div class="head">
+  <h1><bdi>{{ series.name | clean }}</bdi> <span class="n">{{ series.total }}</span></h1>
+  {% if admin and waiting %}
+  <div class="do">
+    {% if at_front %}<span class="tag">في المقدمة</span>{% elif can_front %}{{ act("front", "السلسلة إلى المقدمة", back, place=place) }}{% endif %}
+    {{ ask("skip", "استبعاد السلسلة", "استبعاد " ~ waiting ~ " من النشر؟", back, place=place) }}
+  </div>
+  {% endif %}
+</div>
 {{ bar(series.counts) }}
-<ul class="counts">
-  {% for key, n in series.counts.items() if n %}<li><i class="dot b-{{ key }}"></i>{{ buckets[key] }} <b>{{ n }}</b></li>{% endfor %}
+<ul class="legend row">
+  {% for key, n in series.counts.items() if n %}<li><i class="dot b-{{ key }}"></i>{{ buckets[key] }}<b>{{ n }}</b></li>{% endfor %}
 </ul>
 <table class="lessons">
-  <thead><tr><th scope="col">الدرس</th><th scope="col">الحالة</th><th scope="col">الرابط</th></tr></thead>
+  <thead><tr><th scope="col">الدرس</th><th scope="col">الحالة</th>{% if has_views %}<th scope="col">المشاهدات</th>{% endif %}<th scope="col">الرابط</th>{% if admin and waiting or lessons | selectattr("skip") | list %}<th scope="col"><span class="hide">إجراء</span></th>{% endif %}</tr></thead>
   <tbody>
     {% for v in lessons %}
-    <tr>
+    <tr id="v{{ v.id }}">
       <th scope="row"><bdi>{{ v.title | clean }}</bdi></th>
       <td class="state"><i class="dot b-{{ v.bucket }}"></i>{{ buckets[v.bucket] }}{% if v.note %}<span class="{{ 'bad' if v.bad else 'sub' }}">{{ v.note }}</span>{% endif %}</td>
+      {% if has_views %}<td class="num seen">{% if v.views is not none %}{{ v.views | num }}{% endif %}</td>{% endif %}
       <td class="link">{% if v.link %}<a href="{{ v.link }}" target="_blank" rel="noopener">{{ "يوتيوب" if v.bucket == "published" else "المصدر" }}</a>{% endif %}</td>
+      {% if admin and v.skip %}
+      <td class="end"><div class="do">
+        {% if v.retry %}{{ ask("retry", "إعادة النشر", "قد تكون على القناة نسخة منه.", back, place=place, item=v.id) }}
+        {% elif v.front %}{{ act("front", "إلى المقدمة", back, place=place, item=v.id, about=v.title) }}{% endif %}
+        {{ act("skip", "استبعاد", back, place=place, item=v.id, about=v.title) }}
+      </div></td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>

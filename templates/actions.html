@@ -1,0 +1,21 @@
+{% extends "_layout.html" %}
+{% block title %}الإجراءات{% endblock %}
+{% block main %}
+<h1>الإجراءات</h1>
+{% if rows %}
+<table class="log">
+  <thead><tr><th scope="col">الإجراء</th><th scope="col">بواسطة</th><th scope="col">الوقت</th><th scope="col"><span class="hide">تراجع</span></th></tr></thead>
+  <tbody>
+    {% for a in rows %}
+    <tr{% if a.undone %} class="undone"{% endif %}>
+      <th scope="row"><bdi>{{ a.text }}</bdi></th>
+      <td><bdi>{{ a.who }}</bdi></td>
+      <td class="time">{{ a.at }}</td>
+      <td class="end">{% if a.undone %}<span class="none">تم التراجع</span>{% elif a.undo and admin %}
+        <form method="post" action="/undo"><input type="hidden" name="item" value="{{ a.id }}"><input type="hidden" name="back" value="{{ back }}"><button aria-label="تراجع: {{ a.text }}">تراجع</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="none">لا توجد إجراءات</p>{% endif %}
+{% endblock %}
