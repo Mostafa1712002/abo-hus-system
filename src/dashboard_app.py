@@ -475,7 +475,7 @@ def home(request: Request, user: User = Depends(current_user)):
         remaining=remaining, left=overview.days_text(left) if left else "",
         slots=_slot_rows(d)[:6],
         films=_film_cards(waiting[:6], d), films_waiting=len(waiting), films_published=len(published),
-        films_views=sum(views) if views else None, latest=published[:6], top=max([*views, 1]),
+        films_views=sum(views) if views else None, latest=published[:4], top=max([*views, 1]),
         films_made=pc["films_made"] if isinstance(pc.get("films_made"), int) else None,
         days=[{**x, "label": f"{x['date'].day}/{x['date'].month}"} for x in days],
         peak=max([x["count"] for x in days] + [1]),

@@ -2,6 +2,7 @@
 {% from "_macros.html" import bar, act, ask %}
 {% block title %}{{ series.name | clean }}{% endblock %}
 {% block main %}
+{% set buttons = admin and lessons | selectattr("skip") | list %}
 <p class="back"><a href="/inventory">المخزون</a></p>
 <div class="head">
   <h1><bdi>{{ series.name | clean }}</bdi> <span class="n">{{ series.total }}</span></h1>
@@ -17,7 +18,7 @@
   {% for key, n in series.counts.items() if n %}<li><i class="dot b-{{ key }}"></i>{{ buckets[key] }}<b>{{ n }}</b></li>{% endfor %}
 </ul>
 <table class="lessons">
-  <thead><tr><th scope="col">الدرس</th><th scope="col">الحالة</th>{% if has_views %}<th scope="col">المشاهدات</th>{% endif %}<th scope="col">الرابط</th>{% if admin and waiting or lessons | selectattr("skip") | list %}<th scope="col"><span class="hide">إجراء</span></th>{% endif %}</tr></thead>
+  <thead><tr><th scope="col">الدرس</th><th scope="col">الحالة</th>{% if has_views %}<th scope="col">المشاهدات</th>{% endif %}<th scope="col">الرابط</th>{% if buttons %}<th scope="col"><span class="hide">إجراء</span></th>{% endif %}</tr></thead>
   <tbody>
     {% for v in lessons %}
     <tr id="v{{ v.id }}">
@@ -25,12 +26,12 @@
       <td class="state"><i class="dot b-{{ v.bucket }}"></i>{{ buckets[v.bucket] }}{% if v.note %}<span class="{{ 'bad' if v.bad else 'sub' }}">{{ v.note }}</span>{% endif %}</td>
       {% if has_views %}<td class="num seen">{% if v.views is not none %}{{ v.views | num }}{% endif %}</td>{% endif %}
       <td class="link">{% if v.link %}<a href="{{ v.link }}" target="_blank" rel="noopener">{{ "يوتيوب" if v.bucket == "published" else "المصدر" }}</a>{% endif %}</td>
-      {% if admin and v.skip %}
-      <td class="end"><div class="do">
+      {% if buttons %}
+      <td class="end">{% if v.skip %}<div class="do">
         {% if v.retry %}{{ ask("retry", "إعادة النشر", "قد تكون على القناة نسخة منه.", back, place=place, item=v.id) }}
         {% elif v.front %}{{ act("front", "إلى المقدمة", back, place=place, item=v.id, about=v.title) }}{% endif %}
         {{ act("skip", "استبعاد", back, place=place, item=v.id, about=v.title) }}
-      </div></td>
+      </div>{% endif %}</td>
       {% endif %}
     </tr>
     {% endfor %}

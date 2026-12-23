@@ -30,7 +30,7 @@
     {{ poster(f) }}
     <h2><bdi>{{ f.title | clean }}</bdi></h2>
     <p class="sub">{% if f.lesson_url %}<a href="{{ f.lesson_url }}" target="_blank" rel="noopener"><bdi>{{ f.lesson | clean }}</bdi></a>{% else %}<bdi>{{ f.lesson | clean }}</bdi>{% endif %}</p>
-    {% if f.state == "published" %}<p class="meta">{{ f.day }}{% if f.views is not none %} · <b>{{ f.views | num }}</b> مشاهدة{% endif %}</p>{% endif %}
+    {% if f.state == "published" %}<p class="meta">{{ f.day }}{% if f.views is not none %} · المشاهدات: <b>{{ f.views | num }}</b>{% endif %}</p>{% endif %}
     {% if admin and f.state in ("waiting", "failed") %}
     <div class="do">
       {% if f.state == "failed" %}{{ ask("retry", "إعادة النشر", "قد تكون على القناة نسخة منه.", back, place="motion", item=f.id) }}

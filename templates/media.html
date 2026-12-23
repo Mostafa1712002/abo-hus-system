@@ -1,6 +1,8 @@
 {% extends "_layout.html" %}
 {% from "_macros.html" import player %}
 {% block title %}المكتبة{% endblock %}
+{# The mark before the last dot keeps "1.mp4" beside an Arabic name from reading "mp4.1" #}
+{% macro file_name(name) %}{% set at = name.rpartition(".") %}<bdi class="title">{% if at[0] %}{{ at[0] }}&lrm;.{% endif %}{{ at[2] }}</bdi>{% endmacro %}
 {% block main %}
 <h1>المكتبة <span class="n">{{ items | length }}</span></h1>
 
@@ -36,7 +38,7 @@
   <ul class="rows">
     {% for it in items %}
     <li>
-      <div><bdi class="title">{{ it.name }}</bdi><span class="sub">{% if it.folder %}<bdi>{{ it.folder }}</bdi> · {% endif %}<bdi dir="ltr">{{ it.size_mb }} MB</bdi></span></div>
+      <div>{{ file_name(it.name) }}<span class="sub">{% if it.folder %}<bdi>{{ it.folder }}</bdi> · {% endif %}<bdi dir="ltr">{{ it.size_mb }} MB</bdi></span></div>
       <div class="do">
         <a class="btn" href="/media/stream/{{ it.rel | urlencode }}" data-play="{{ it.name }}"{% if it.is_audio %} data-audio{% endif %} aria-label="تشغيل: {{ it.name }}">تشغيل</a>
         <details class="ask" name="ask">
@@ -60,7 +62,7 @@
   <ul class="rows">
     {% for it in offloaded %}
     <li>
-      <div><bdi class="title">{{ it.name }}</bdi><span class="sub">{% if it.folder %}<bdi>{{ it.folder }}</bdi> · {% endif %}<bdi dir="ltr">{{ it.size_mb }} MB</bdi> · <bdi dir="ltr">{{ it.date }}</bdi></span></div>
+      <div>{{ file_name(it.name) }}<span class="sub">{% if it.folder %}<bdi>{{ it.folder }}</bdi> · {% endif %}<bdi dir="ltr">{{ it.size_mb }} MB</bdi> · <bdi dir="ltr">{{ it.date }}</bdi></span></div>
       <a class="btn" href="{{ it.url }}" target="_blank" rel="noopener">يوتيوب</a>
     </li>
     {% endfor %}

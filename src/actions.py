@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 
 from src import overview
 
-LABELS = {"pause": "إيقاف", "resume": "تشغيل", "front": "إلى المقدمة", "skip": "استبعاد", "retry": "إعادة النشر",
-          "per-day": "أفلام في اليوم", "add": "إضافة"}
+LABELS = {"pause": "إيقاف", "resume": "تشغيل", "front": "النقل إلى المقدمة", "skip": "استبعاد", "retry": "إعادة النشر",
+          "per-day": "عدد الأفلام في اليوم", "add": "إضافة"}
 VIDEOS, FILMS, CONTROLS = "catalog_videos", "catalog_shorts", "queue_controls"
 _KEY = {VIDEOS: "id", FILMS: "id", CONTROLS: "key"}
 _STATUS = {VIDEOS: "process_status", FILMS: "status"}
