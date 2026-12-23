@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
+from src import overview
 from src.config import Config
 from src.db import User, get_session_factory, init_db
 from src.pending_tracker import PendingTracker
@@ -358,21 +359,126 @@ async def logout(request: Request):
 
 
 # --- Routes: HTML -----------------------------------------------------------
-@app.get("/", response_class=HTMLResponse)
-async def home(request: Request, user: User = Depends(current_user)):
+CHANNEL_NAME = "قناة الشيخ سامي العربي"
+FOLDER_NAMES = {
+    "archive": "الأرشيف",
+    "catalog_workspace": "الدروس الجاهزة",
+    "catalog_shorts": "المقاطع القصيرة",
+    "media_library": "المكتبة",
+    "youtube-auto-uploader": "برنامج الرفع",
+}
+SHORT_BUCKETS = {"published": "منشور", "ready": "جاهز", "archive": "الأرشيف", "source": "المصدر", "skipped": "مستبعد"}
+
+templates.env.filters["clean"] = overview.clean
+templates.env.filters["gb"] = overview.gb
+
+
+def _load_overview() -> dict:
+    videos, clips = overview.read_rows()
+    snap = overview.read_json("snapshot.json")
+    return {"videos": videos, "clips": clips, "snap": snap, "now": datetime.now(timezone.utc),
+            "queues": overview.parse_queues(snap.get("slots") or [])}
+
+
+def _slot_rows(data: dict) -> list[dict]:
+    now = data["now"]
+    return [
+        {**s, "date": s["at"].astimezone(overview.CAIRO).date(), "day": overview.day_name(s["at"], now),
+         "clock": overview.clock(s["at"])}
+        for s in overview.coming_slots(data["queues"], data["videos"], data["clips"], now)
+    ]
+
+
+def _page(request: Request, name: str, **context):
     return templates.TemplateResponse(
-        request,
-        "dashboard.html",
-        {
-            "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "channel_name": "قناة الشيخ سامي العربي",
-            "user_name": user.name or user.email,
-            "user_email": user.email,
-        },
+        request, name, {"channel_name": CHANNEL_NAME, "buckets": overview.BUCKETS, **context})
+
+
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request, user: User = Depends(current_user)):
+    d = _load_overview()
+    videos, snap, now = d["videos"], d["snap"], d["now"]
+    counts = overview.count_buckets(videos)
+    remaining = counts["ready"] + counts["archive"] + counts["source"]
+    per_day = snap.get("uploads_per_day") or {}
+    left = overview.days_left(remaining, per_day, now)
+    days = overview.last_days(per_day, now)
+    folders = sorted((snap.get("folders") or {}).items(), key=lambda f: -f[1])
+    pc = overview.read_json("pc.json")
+    films = [f"{pc[k]:,}" for k in ("films_ready", "target") if isinstance(pc.get(k), int)]
+    return _page(
+        request, "overview.html",
+        alerts=overview.alerts(videos, d["clips"], d["queues"], snap, now),
+        counts=counts, total=len(videos), site_count=len(snap.get("site_only") or []),
+        remaining=overview.counted(remaining, "درس", "درسان", "دروس", "درسًا"),
+        left=overview.days_text(left) if left else "",
+        slots=_slot_rows(d)[:6],
+        days=[{**x, "label": f"{x['date'].day}/{x['date'].month}"} for x in days],
+        peak=max([x["count"] for x in days] + [1]),
+        disk=snap.get("disk"), low_disk=overview.LOW_DISK,
+        folders=[(FOLDER_NAMES.get(n, n), size) for n, size in folders if size >= overview.GB / 10],
+        films=" من ".join(films), films_gb=f"{pc['gb']:.1f} ج.ب" if isinstance(pc.get("gb"), (int, float)) else "",
     )
 
 
-# --- Routes: API ------------------------------------------------------------
+@app.get("/queue", response_class=HTMLResponse)
+def queue_page(request: Request, user: User = Depends(current_user)):
+    d = _load_overview()
+    videos, now = d["videos"], d["now"]
+    stuck = {v["id"]: v["reason"] or True for v in overview.stuck_downloads(videos, d["snap"])}
+    queues = []
+    for q in d["queues"]:
+        rows = overview.queue_rows(q, videos, d["clips"])
+        facts = []
+        if q["kind"] == "downloads":
+            last = overview.last_download(videos)
+            if last:
+                facts.append(f"آخر تحميل: {overview.cairo_time(last, now)}")
+        elif rows and not q["paused"]:
+            per_day = overview.slots_per_day(q, now)
+            if per_day:
+                facts = [f"يوميًّا: {per_day}", f"يكفي: {overview.days_text(-(-len(rows) // per_day))}"]
+        items = [] if q["paused"] else [
+            {**r, "stuck": q["kind"] == "downloads" and stuck.get(r["id"])} for r in rows[:10]]
+        queues.append({"name": q["name"], "paused": q["paused"], "count": len(rows), "facts": facts, "items": items})
+    return _page(request, "queue.html", slots=_slot_rows(d), queues=queues)
+
+
+@app.get("/inventory", response_class=HTMLResponse)
+def inventory_page(request: Request, user: User = Depends(current_user)):
+    videos, _ = overview.read_rows()
+    site_only = overview.read_json("snapshot.json").get("site_only") or []
+    groups: dict = {}
+    for v in site_only:
+        groups.setdefault(overview.clean(v["category"]) or "بلا قسم", []).append(v)
+    return _page(
+        request, "inventory.html", counts=overview.count_buckets(videos), total=len(videos), short=SHORT_BUCKETS,
+        series=overview.per_series(videos), site_count=len(site_only),
+        site=sorted(({"name": n, "videos": vs} for n, vs in groups.items()), key=lambda g: -len(g["videos"])),
+    )
+
+
+@app.get("/inventory/{slug}", response_class=HTMLResponse)
+def inventory_series(slug: str, request: Request, user: User = Depends(current_user)):
+    videos, _ = overview.read_rows()
+    rows = [v for v in videos if v["series_slug"] == slug]
+    if not rows:
+        raise HTTPException(status_code=404, detail="series not found")
+    stuck = {v["id"]: v for v in overview.stuck_downloads(rows, overview.read_json("snapshot.json"))}
+    lessons = []
+    for v in rows:
+        note, bad = "", True
+        if v["process_status"] == "failed":
+            note = "فشل النشر"
+        elif v["id"] in stuck:
+            note = ": ".join(filter(None, ("واقف في التحميل", stuck[v["id"]]["reason"])))
+        elif v["process_status"] == "skipped":
+            note, bad = overview.reason_text(v["download_error"]), False
+        lessons.append({"title": v["title"], "bucket": overview.bucket(v), "note": note, "bad": bad,
+                        "link": overview.video_link(v)})
+    return _page(request, "inventory_series.html", series=overview.per_series(rows)[0], lessons=lessons)
+
+
 @app.get("/api/stats")
 async def api_stats(user: User = Depends(current_user)):
     tracker = _load_tracker()
@@ -746,22 +852,6 @@ async def api_pending_raw(user: User = Depends(current_user)):
 
 
 # --- HTMX partials (server-rendered fragments) ------------------------------
-STATUS_LABEL_AR = {
-    "uploaded":       ("في الانتظار",   "yellow"),
-    "captions_ready": ("جاهز للمعالجة", "yellow"),
-    "processing":     ("قيد المعالجة",  "blue"),
-    "completed":      ("مكتمل",         "green"),
-    "failed":         ("فشل",           "red"),
-}
-
-
-def _status_badge(status: str) -> str:
-    label, color = STATUS_LABEL_AR.get(status, (status, "gray"))
-    return (
-        f'<span class="badge"><span class="dot dot-{color}"></span>{label}</span>'
-    )
-
-
 def _short_time(iso_ts: str) -> str:
     if not iso_ts:
         return ""
@@ -782,293 +872,6 @@ def _esc(s: str) -> str:
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
-
-
-def _link_btn(url: str, label: str, title: str) -> str:
-    if not url:
-        return f'<span class="icon-btn disabled" title="{title}">{label}</span>'
-    return (
-        f'<a href="{_esc(url)}" target="_blank" rel="noopener" '
-        f'class="icon-btn" title="{title}">{label}</a>'
-    )
-
-
-def _telegram_link(message_id) -> str:
-    """We don't know the channel handle here, so render as inert badge if set."""
-    if not message_id:
-        return ""
-    return f'<span class="icon-btn" title="Telegram message #{message_id}">TG</span>'
-
-
-def _platform_links_html(item: dict) -> str:
-    links = item.get("links") or _video_links(item)
-    yt = links.get("youtube") or ""
-
-    fb = links.get("facebook") or ""
-    fb_shorts = links.get("facebook_shorts") or []
-    if not fb and fb_shorts:
-        fb = fb_shorts[0]
-
-    yt_shorts = links.get("youtube_shorts") or []
-    yt_short_first = yt_shorts[0] if yt_shorts else ""
-
-    ig_reels = links.get("instagram_reels") or []
-    ig_first = ig_reels[0] if ig_reels else ""
-
-    tg_main = links.get("telegram_main_message_id")
-    tg_short = links.get("telegram_short_message_ids") or []
-    tg_present = bool(tg_main) or bool(tg_short)
-
-    parts = [
-        _link_btn(yt, "YT", "YouTube"),
-        _link_btn(yt_short_first, "SH", "YouTube Shorts"),
-        _link_btn(fb, "FB", "Facebook"),
-        _link_btn(ig_first, "IG", "Instagram"),
-    ]
-    if tg_present:
-        parts.append(
-            f'<span class="icon-btn" title="Telegram (تم النشر)">TG</span>'
-        )
-    else:
-        parts.append('<span class="icon-btn disabled" title="Telegram">TG</span>')
-    return '<div class="flex items-center gap-2 flex-wrap">' + "".join(parts) + "</div>"
-
-
-@app.get("/partials/stats", response_class=HTMLResponse, include_in_schema=False)
-async def partial_stats(user: User = Depends(current_user)):
-    s = await api_stats(user=user)
-    cards = [
-        ("في الانتظار",     s["pending"],          "yellow", "uploaded"),
-        ("قيد المعالجة",    s["processing"],       "blue",   "processing"),
-        ("مكتمل اليوم",    s["today_completed"],  "green",  "completed"),
-        ("فاشل",            s["failed"],           "red",    "failed"),
-    ]
-    out = []
-    for label, value, color, _filt in cards:
-        out.append(f"""
-        <div class="card p-5">
-          <div class="flex items-center justify-between">
-            <span class="text-sm text-slate-400">{label}</span>
-            <span class="dot dot-{color}"></span>
-          </div>
-          <div class="text-3xl font-extrabold mt-2 gold">{value}</div>
-          <div class="text-xs text-slate-500 mt-1">من إجمالي {s['total']}</div>
-        </div>
-        """)
-    return HTMLResponse("\n".join(out))
-
-
-@app.get("/partials/library", response_class=HTMLResponse, include_in_schema=False)
-async def partial_library(user: User = Depends(current_user)):
-    data = await api_library(user=user)
-    waves = data.get("waves", [])
-    if not waves:
-        return HTMLResponse(
-            '<div class="text-slate-400 text-sm">'
-            'مسار المكتبة غير مهيّأ في config.json (paths.videos_input).'
-            '</div>'
-        )
-    rows = []
-    for w in waves:
-        wave_label = {3: "الموجة 3 (الأحدث)", 2: "الموجة 2", 1: "الموجة 1 (الأقدم)"}.get(w["wave"], f"موجة {w['wave']}")
-        rows.append(f"""
-        <tr>
-          <td class="font-semibold gold">{wave_label}</td>
-          <td>{w['series_count']}</td>
-          <td>{w['videos_total']}</td>
-          <td><span class="text-emerald-300">{w['videos_uploaded']}</span></td>
-          <td><span class="text-amber-200">{w['videos_remaining']}</span></td>
-          <td style="min-width: 220px;">
-            <div class="flex items-center gap-3">
-              <div class="progress flex-1"><span style="width: {w['progress_pct']}%;"></span></div>
-              <span class="text-xs text-slate-400">{w['progress_pct']}%</span>
-            </div>
-          </td>
-        </tr>
-        """)
-    return HTMLResponse(f"""
-    <div class="overflow-x-auto">
-      <table class="dash">
-        <thead>
-          <tr>
-            <th>الموجة</th>
-            <th>عدد السلاسل</th>
-            <th>عدد الفيديوهات</th>
-            <th>تم رفعها</th>
-            <th>الباقي</th>
-            <th>التقدم</th>
-          </tr>
-        </thead>
-        <tbody>
-          {''.join(rows)}
-        </tbody>
-      </table>
-      <div class="text-xs text-slate-500 mt-3">
-        المصدر: {_esc(data.get('input_root', ''))}
-      </div>
-    </div>
-    """)
-
-
-@app.get("/partials/active", response_class=HTMLResponse, include_in_schema=False)
-async def partial_active(user: User = Depends(current_user)):
-    tracker = _load_tracker()
-    items = [
-        _format_dict(i) for i in tracker.all()
-        if i.status in ("uploaded", "captions_ready", "processing")
-    ]
-    items.sort(key=lambda i: i.get("uploaded_at") or "")
-    if not items:
-        return HTMLResponse(
-            '<div class="text-slate-400 text-sm">لا توجد عناصر قيد الانتظار حاليًا.</div>'
-        )
-    rows = []
-    for i in items:
-        rows.append(f"""
-        <tr>
-          <td class="max-w-[420px] truncate" title="{_esc(i.get('title_updated') or i.get('original_name'))}">
-            {_esc(i.get('title_updated') or i.get('original_name') or i.get('video_id'))}
-          </td>
-          <td class="text-slate-300">{_esc(i.get('series') or '')}</td>
-          <td>{_status_badge(i.get('status'))}</td>
-          <td class="text-slate-400 text-xs">{_short_time(i.get('uploaded_at'))}</td>
-          <td class="text-slate-400 text-xs">محاولات الترجمة: {i.get('captions_checked_count', 0)}</td>
-        </tr>
-        """)
-    return HTMLResponse(f"""
-    <div class="overflow-x-auto">
-      <table class="dash">
-        <thead>
-          <tr>
-            <th>الفيديو</th>
-            <th>السلسلة</th>
-            <th>الحالة</th>
-            <th>تم الرفع</th>
-            <th>ملاحظات</th>
-          </tr>
-        </thead>
-        <tbody>{''.join(rows)}</tbody>
-      </table>
-    </div>
-    """)
-
-
-@app.get("/partials/recent", response_class=HTMLResponse, include_in_schema=False)
-async def partial_recent(user: User = Depends(current_user)):
-    data = await api_recent(limit=20, user=user)
-    items = data.get("videos", [])
-    if not items:
-        return HTMLResponse(
-            '<div class="text-slate-400 text-sm">لم يكتمل أي فيديو بعد.</div>'
-        )
-    rows = []
-    for i in items:
-        title = i.get("title_updated") or i.get("original_name") or i.get("video_id")
-        rows.append(f"""
-        <tr>
-          <td class="max-w-[360px] truncate" title="{_esc(title)}">
-            <a href="https://www.youtube.com/watch?v={_esc(i.get('video_id'))}" target="_blank" rel="noopener" class="hover:gold">
-              {_esc(title)}
-            </a>
-          </td>
-          <td class="text-slate-300 text-sm">{_esc(i.get('series') or '')}</td>
-          <td>{_status_badge(i.get('status'))}</td>
-          <td class="text-slate-400 text-xs whitespace-nowrap">{_short_time(i.get('completed_at') or i.get('uploaded_at'))}</td>
-          <td>{_platform_links_html(i)}</td>
-        </tr>
-        """)
-    return HTMLResponse(f"""
-    <div class="overflow-x-auto">
-      <table class="dash">
-        <thead>
-          <tr>
-            <th>العنوان</th>
-            <th>السلسلة</th>
-            <th>الحالة</th>
-            <th>الوقت</th>
-            <th>المنصات</th>
-          </tr>
-        </thead>
-        <tbody>{''.join(rows)}</tbody>
-      </table>
-    </div>
-    """)
-
-
-@app.get("/partials/failed", response_class=HTMLResponse, include_in_schema=False)
-async def partial_failed(user: User = Depends(current_user)):
-    tracker = _load_tracker()
-    items = [_format_dict(i) for i in tracker.all() if i.status == "failed"]
-    items.sort(key=lambda i: i.get("completed_at") or i.get("uploaded_at") or "", reverse=True)
-    if not items:
-        return HTMLResponse(
-            '<div class="text-slate-400 text-sm">لا يوجد عناصر فاشلة. الحمد لله.</div>'
-        )
-    out = []
-    for i in items:
-        title = i.get("title_updated") or i.get("original_name") or i.get("video_id")
-        err = (i.get("error") or "").strip()
-        out.append(f"""
-        <div class="border rounded-lg p-3 mb-2" style="border-color: var(--line);">
-          <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="font-semibold truncate" title="{_esc(title)}">{_esc(title)}</div>
-              <div class="text-xs text-slate-400 mt-1">{_esc(i.get('series') or '')} · {_short_time(i.get('completed_at') or i.get('uploaded_at'))}</div>
-            </div>
-            <button class="retry-btn"
-                    hx-post="/api/retry/{_esc(i.get('video_id'))}"
-                    hx-confirm="إعادة المحاولة لهذا الفيديو؟"
-                    hx-trigger="click"
-                    hx-target="#failed-list"
-                    hx-swap="none"
-                    onclick="setTimeout(() => htmx.trigger('#failed-list', 'load'), 400);">
-              إعادة المحاولة
-            </button>
-          </div>
-          {f'<div class="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{_esc(err[:400])}</div>' if err else ''}
-        </div>
-        """)
-    return HTMLResponse("".join(out))
-
-
-@app.get("/partials/logs", response_class=HTMLResponse, include_in_schema=False)
-async def partial_logs(
-    n: int = Query(100, ge=1, le=2000),
-    user: User = Depends(current_user),
-):
-    process = _tail(PROCESS_LOG, n)
-    uploader = _tail(UPLOADER_LOG, n)
-
-    def render(lines: list[str]) -> str:
-        if not lines:
-            return '<div class="text-slate-500 text-xs">لا توجد سطور.</div>'
-        out = []
-        for ln in lines:
-            t = ln.rstrip("\n")
-            cls = ""
-            low = t.lower()
-            if "error" in low or "failed" in low or "traceback" in low:
-                cls = "err"
-            elif "completed" in low or " ok " in low or "success" in low:
-                cls = "ok"
-            out.append(
-                f'<div class="{cls}">{_esc(t)}</div>'
-                if cls else f'<div>{_esc(t)}</div>'
-            )
-        return "".join(out)
-
-    return HTMLResponse(f"""
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div>
-        <div class="text-xs text-slate-400 mb-2">process_check.log</div>
-        <div class="logbox">{render(process)}</div>
-      </div>
-      <div>
-        <div class="text-xs text-slate-400 mb-2">uploader.log</div>
-        <div class="logbox">{render(uploader)}</div>
-      </div>
-    </div>
-    """)
 
 
 # --- Logs Hub ---------------------------------------------------------------
@@ -1510,18 +1313,9 @@ async def api_catalog(user: User = Depends(current_user)):
     return JSONResponse({"totals": _catalog_totals(), "series": _catalog_series_rows()})
 
 
-@app.get("/catalog", response_class=HTMLResponse)
-async def catalog_page(request: Request, user: User = Depends(current_user)):
-    return templates.TemplateResponse(
-        request,
-        "catalog.html",
-        {
-            "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "channel_name": "قناة الشيخ سامي العربي",
-            "totals": _catalog_totals(),
-            "series": _catalog_series_rows(),
-        },
-    )
+@app.get("/catalog", include_in_schema=False)
+def catalog_page(user: User = Depends(current_user)):
+    return RedirectResponse(url="/inventory", status_code=303)
 
 
 # === MEDIA-LIBRARY-BLOCK START (managed: replace whole region, do not split) ===

@@ -1,0 +1,55 @@
+{% extends "_layout.html" %}
+{% from "_macros.html" import bar %}
+{% block title %}المخزون{% endblock %}
+{% block main %}
+<h1>المخزون</h1>
+{{ bar(counts) }}
+<div class="filters">
+  <div class="states" role="group" aria-label="الحالة">
+    <button type="button" data-state="" aria-pressed="true">الكل <b>{{ "{:,}".format(total) }}</b></button>
+    {% for key, n in counts.items() %}
+    <button type="button" data-state="{{ key }}" aria-pressed="false"><i class="dot b-{{ key }}"></i>{{ buckets[key] }} <b>{{ "{:,}".format(n) }}</b></button>
+    {% endfor %}
+  </div>
+  <input type="search" id="q" aria-label="بحث" placeholder="بحث" autocomplete="off">
+</div>
+
+<section aria-labelledby="h-series">
+  <h2 id="h-series">السلاسل <span class="n" id="shown">{{ series | length }}</span></h2>
+  <table class="series" id="series">
+    <thead>
+      <tr>
+        <th scope="col">السلسلة</th>
+        <th scope="col" class="num">الكل</th>
+        {% for key in counts %}<th scope="col" class="num c-{{ key }}">{{ short[key] }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in series %}
+      <tr data-has="{% for key, n in s.counts.items() if n %}{{ key }} {% endfor %}">
+        <th scope="row"><a href="/inventory/{{ s.slug | urlencode }}"><bdi>{{ s.name | clean }}</bdi></a>{{ bar(s.counts) }}</th>
+        <td class="num">{{ s.total }}</td>
+        {% for key, n in s.counts.items() %}<td class="num c-{{ key }}{% if not n %} zero{% endif %}">{{ n }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="none" id="nothing" hidden>لا توجد نتائج</p>
+</section>
+
+{% if site %}
+<section id="site" aria-labelledby="h-site">
+  <h2 id="h-site">على الموقع فقط <span class="n">{{ site_count }}</span></h2>
+  {% for group in site %}
+  <details>
+    <summary><bdi>{{ group.name }}</bdi> <span class="n">{{ group.videos | length }}</span></summary>
+    <ul class="links">
+      {% for v in group.videos %}<li><a href="https://www.youtube.com/watch?v={{ v.id | urlencode }}" target="_blank" rel="noopener"><bdi>{{ v.title | clean }}</bdi></a></li>{% endfor %}
+    </ul>
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+
+<script src="/static/inventory.js?v=1"></script>
+{% endblock %}

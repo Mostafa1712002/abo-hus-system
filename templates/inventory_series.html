@@ -1,0 +1,23 @@
+{% extends "_layout.html" %}
+{% from "_macros.html" import bar %}
+{% block title %}{{ series.name | clean }}{% endblock %}
+{% block main %}
+<p class="back"><a href="/inventory">المخزون</a></p>
+<h1><bdi>{{ series.name | clean }}</bdi> <span class="n">{{ series.total }}</span></h1>
+{{ bar(series.counts) }}
+<ul class="counts">
+  {% for key, n in series.counts.items() if n %}<li><i class="dot b-{{ key }}"></i>{{ buckets[key] }} <b>{{ n }}</b></li>{% endfor %}
+</ul>
+<table class="lessons">
+  <thead><tr><th scope="col">الدرس</th><th scope="col">الحالة</th><th scope="col">الرابط</th></tr></thead>
+  <tbody>
+    {% for v in lessons %}
+    <tr>
+      <th scope="row"><bdi>{{ v.title | clean }}</bdi></th>
+      <td class="state"><i class="dot b-{{ v.bucket }}"></i>{{ buckets[v.bucket] }}{% if v.note %}<span class="{{ 'bad' if v.bad else 'sub' }}">{{ v.note }}</span>{% endif %}</td>
+      <td class="link">{% if v.link %}<a href="{{ v.link }}" target="_blank" rel="noopener">{{ "يوتيوب" if v.bucket == "published" else "المصدر" }}</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

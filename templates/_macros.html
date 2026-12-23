@@ -1,0 +1,26 @@
+{% macro item_cell(item) %}
+{% if item %}<bdi class="title">{{ item.title | clean }}</bdi><bdi class="sub">{{ item.series | clean }}</bdi>
+{% else %}<span class="none">لا يوجد جاهز</span>{% endif %}
+{% endmacro %}
+
+{% macro slot_table(slots) %}
+<table class="slots">
+  <thead><tr><th scope="col">الموعد</th><th scope="col">القائمة</th><th scope="col">العنوان</th></tr></thead>
+  {% for day in slots | groupby("date") %}
+  <tbody>
+    <tr class="day"><th colspan="3" scope="rowgroup">{{ day.list[0].day }}</th></tr>
+    {% for s in day.list %}
+    <tr>
+      <td class="time">{{ s.clock }}</td>
+      <td class="queue">{{ s.queue }}</td>
+      <td class="item">{{ item_cell(s.item) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endfor %}
+</table>
+{% endmacro %}
+
+{% macro bar(counts) %}
+<span class="bar" aria-hidden="true">{% for key, n in counts.items() if n %}<i class="b-{{ key }}" style="flex-grow:{{ n }}"></i>{% endfor %}</span>
+{% endmacro %}
