@@ -6,7 +6,7 @@ Code `~/www/abuhafs-faith-shorts/hadith/`, state `~/.cache/abuhafs-hadith/`; fro
 3. `sharh.py`: the explanation of each: Fath al-Bari, an-Nawawi on Muslim, Awn al-Mabud, Tuhfat al-Ahwadhi (full texts from OpenITI, kept in `sharh/`). Matched by words; Bukhari's numbers agree for 941 of 1,151, the rest are repeats explained elsewhere.
 4. `pick.py`: hadith + explanation + up to 3 readings -> meaning, what to show, what to avoid, and one clip. Meaning goes on to the review, the scenes and the last look.
 5. Words only: his words large in one of five ornament frames, no scenes.
-6. `list.py`: the owner's Excel list, `~/Downloads/أحاديث السلاسل.xlsx`.
+6. `list.py`: the owner's Excel list, `/media/mostafa/Data/كتب/أبو حفص/أحاديث السلاسل.xlsx`.
 
 Units: `abuhafs-hadith-films` (line), `abuhafs-hadith-pick`, `abuhafs-hadith-pick2`, `abuhafs-shorts-guard` + `abuhafs-shorts-here` (local render until 23:00). Start: `UNIT=abuhafs-hadith-films SHORTS_DIR=~/.cache/abuhafs-hadith/line factory/start.sh`. Never run two lines at once: they share one folder on the render box.
 
