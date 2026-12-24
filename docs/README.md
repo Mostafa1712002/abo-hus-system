@@ -15,3 +15,4 @@
 | [`facebook-instagram-integration.md`](./facebook-instagram-integration.md) | خطة تكامل Facebook Page + Instagram Reels |
 | [`troubleshooting.md`](./troubleshooting.md) | مشاكل شائعة وحلولها (Unicode، JSON معطوب، expired keys، إلخ) |
 | [`channel-info.md`](./channel-info.md) | بيانات القناة والشيخ والـ branding |
+| [`server-jobs.md`](./server-jobs.md) | تفريغ الدروس وأصوات مقاطع الحديث على السيرفر: المتابعة وسحب النتائج |

@@ -1,0 +1,4 @@
+#!/bin/bash
+# one claude at a time for all the jobs, on the subscription; the token comes from systemd, never from a command line
+[ -n "$CREDENTIALS_DIRECTORY" ] && CLAUDE_CODE_OAUTH_TOKEN=$(<"$CREDENTIALS_DIRECTORY/claude") && export CLAUDE_CODE_OAUTH_TOKEN
+exec flock "$HOME/claude.lock" /usr/bin/claude "$@"

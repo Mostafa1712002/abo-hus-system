@@ -1,0 +1,9 @@
+[Unit]
+Description=Abu Hafs background jobs, all together: 1.5 cores, 2 GB, last in line for everything
+
+[Slice]
+CPUQuota=150%
+CPUWeight=10
+IOWeight=10
+MemoryMax=2G
+MemorySwapMax=0

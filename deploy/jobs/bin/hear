@@ -1,0 +1,4 @@
+#!/bin/bash
+# hear.sh DIR: Whisper over DIR/*.ogg -> DIR/*.json. Holds the one heavy place while it runs.
+export HF_HOME=/opt/abuhafs/asr/hf HF_HUB_OFFLINE=1
+exec flock "$HOME/heavy.lock" /opt/abuhafs/asr/venv/bin/python /opt/abuhafs/asr/asr.py "$1"

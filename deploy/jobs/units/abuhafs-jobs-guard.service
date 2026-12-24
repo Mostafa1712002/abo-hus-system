@@ -1,0 +1,12 @@
+[Unit]
+Description=Abu Hafs: pauses the background jobs while the server is short of memory
+
+[Service]
+ExecStart=/opt/abuhafs/jobs/guard.sh
+MemoryMax=30M
+CPUWeight=10
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

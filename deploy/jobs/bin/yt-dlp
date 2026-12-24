@@ -1,0 +1,10 @@
+#!/bin/bash
+# yt-dlp for the three jobs. Same way out as the uploader (WARP, 127.0.0.1:40000).
+# Audio already in $INBOX/<id>.m4a is used without asking YouTube. After a "not a bot" answer
+# nobody here asks again for three hours: the uploader shares that address.
+id=${*: -1}; out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out=${a//'%(ext)s'/m4a}; prev=$a; done
+if [ -s "$INBOX/$id.m4a" ]; then cp "$INBOX/$id.m4a" "$out"; exit; fi
+wall=$HOME/youtube-refused
+if [ -n "$(find "$wall" -mmin -180 2>/dev/null)" ]; then echo "ERROR: not a bot wall met $(date -r "$wall" '+%F %T'), waiting three hours" >&2; exit 1; fi
+err=$(mktemp); /opt/abuhafs/jobs/venv/bin/yt-dlp --proxy socks5://127.0.0.1:40000 --no-cache-dir "$@" 2>"$err"; rc=$?
+cat "$err" >&2; grep -q 'not a bot\|HTTP Error 429' "$err" && touch "$wall"; rm -f "$err"; exit $rc
