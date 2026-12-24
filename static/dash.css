@@ -281,7 +281,7 @@ details > summary:not(.btn):hover { color: var(--gold); }
   section { margin-bottom: 2.25rem; }
   .top { display: block; padding: 0; }
   .brand { display: none; }
-  .top nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; }
+  .top nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; }
   .top nav a { justify-content: center; min-height: 2.75rem; padding: 0; font-size: .875rem; }
   .top .out { margin: 0; }
   .lead { gap: 1rem; padding: .9rem 1rem; }

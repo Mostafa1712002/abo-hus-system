@@ -8,6 +8,7 @@ What the user set (pause, order, films a day) is read live from the database, ne
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import unicodedata
@@ -19,6 +20,8 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from src import controls
+
+logger = logging.getLogger(__name__)
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 CAIRO = ZoneInfo("Africa/Cairo")
@@ -369,6 +372,48 @@ def site_rows(site_only: list[dict], videos: list[dict], queues: list[dict]) -> 
         ready = bool(category and slug and v.get("src_id")) and slug not in lanes
         out.append({**v, "category": category, "slug": slug, "same": same, "add": ready and not same})
     return sorted(out, key=lambda v: (v["category"], _numbers(v["title"]) or [0], v["id"]))
+
+
+# --- New films ---------------------------------------------------------------
+FILM_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")      # an id can begin with "-"
+FILM_KINDS = {"series": "سلسلة", "hadith": "حديث"}
+
+
+def ready_file(folder: Path, film: str, suffix: str) -> Path | None:
+    """A finished film's own file: by id only, and never one that leads out of the folder."""
+    if not FILM_ID.fullmatch(film):
+        return None
+    full = (folder / (film + suffix)).resolve()
+    return full if full.parent == folder.resolve() and full.is_file() else None
+
+
+def ready_films(folder: Path) -> list[dict]:
+    """The finished films, newest first. What another program wrote there is not trusted: a bad json is skipped."""
+    # ponytail: reads every json on each request; keep a list in memory if thousands make the page slow
+    found = []
+    for path in folder.glob("*.json"):
+        film = path.stem
+        try:
+            info, video = ready_file(folder, film, ".json"), ready_file(folder, film, ".mp4")
+            if not info or not video:
+                continue
+            picture = ready_file(folder, film, ".jpg")
+            with info.open("rb") as f:
+                data = json.loads(f.read(65536))
+            title, source = clean(data["title"]), clean(data.get("source"))
+            (title + source).encode()                    # half a character would break the page later
+            at = datetime.fromisoformat(data["finished_at"].replace("Z", "+00:00"))
+            at = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(CAIRO)
+            if data["id"] != film or not title or not 0 < data["seconds"] < 86400:
+                raise ValueError("fields")
+            found.append({"id": film, "title": title, "kind": FILM_KINDS[data["kind"]], "source": source,
+                          "seconds": round(data["seconds"]), "at": at,
+                          # a film made again keeps its id: the time in the address drops the old copy
+                          "video": f"/new-films/{film}/video?v={int(video.stat().st_mtime)}",
+                          "picture": f"/new-films/{film}/picture?v={int(picture.stat().st_mtime) if picture else 0}"})
+        except Exception as e:
+            logger.warning("new films: %r skipped: %s", path.name, type(e).__name__)
+    return sorted(found, key=lambda f: (f["at"], f["id"]), reverse=True)
 
 
 # --- Text -------------------------------------------------------------------

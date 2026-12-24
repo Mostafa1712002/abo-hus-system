@@ -66,3 +66,13 @@
   <video controls playsinline preload="none"></video>
 </dialog>
 {% endmacro %}
+
+{% macro pager(page, pages, base) %}
+{% if pages > 1 %}
+<nav class="pages" aria-label="الصفحات">
+  {% if page > 1 %}<a class="btn" href="{{ base }}{{ page - 1 }}" rel="prev">السابق</a>{% endif %}
+  <span>{{ page }} من {{ pages }}</span>
+  {% if page < pages %}<a class="btn" href="{{ base }}{{ page + 1 }}" rel="next">التالي</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

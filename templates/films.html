@@ -1,7 +1,7 @@
 {% extends "_layout.html" %}
-{% from "_macros.html" import act, ask, poster, player, films_a_day_form %}
+{% from "_macros.html" import act, ask, poster, player, pager, films_a_day_form %}
 {% block title %}الأفلام{% endblock %}
-{% macro to(n) %}/films?state={{ state }}{% if q %}&amp;q={{ q | urlencode }}{% endif %}&amp;page={{ n }}{% endmacro %}
+{% set base %}/films?state={{ state }}{% if q %}&amp;q={{ q | urlencode }}{% endif %}&amp;page={% endset %}
 {% block main %}
 <div class="head">
   <h1>الأفلام{% if queue and queue.paused %} <span class="tag">متوقفة</span>{% endif %}</h1>
@@ -41,13 +41,7 @@
   </li>
   {% endfor %}
 </ul>
-{% if pages > 1 %}
-<nav class="pages" aria-label="الصفحات">
-  {% if page > 1 %}<a class="btn" href="{{ to(page - 1) }}" rel="prev">السابق</a>{% endif %}
-  <span>{{ page }} من {{ pages }}</span>
-  {% if page < pages %}<a class="btn" href="{{ to(page + 1) }}" rel="next">التالي</a>{% endif %}
-</nav>
-{% endif %}
+{{ pager(page, pages, base) }}
 {% else %}<p class="none">{{ "لا توجد نتائج" if q else "لا توجد أفلام" }}</p>{% endif %}
 {{ player() }}
 {% endblock %}

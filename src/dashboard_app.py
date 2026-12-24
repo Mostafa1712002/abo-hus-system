@@ -44,6 +44,7 @@ TEMPLATES_DIR = PROJECT_ROOT / "templates"
 STATIC_DIR = PROJECT_ROOT / "static"
 CONFIG_PATH = PROJECT_ROOT / "config.json"
 SHORTS_DIR = Path(os.environ.get("ABUHAFS_SHORTS_DIR", str(PROJECT_ROOT.parent / "catalog_shorts")))
+NEW_FILMS_DIR = Path(os.environ.get("ABUHAFS_NEW_FILMS_DIR", str(PROJECT_ROOT.parent / "films_ready")))
 
 # Server-side logs (cron + systemd) live under /var/log on the production
 # server. On Windows / dev machines this directory simply won't exist and
@@ -329,6 +330,7 @@ FOLDER_NAMES = {
     "archive": "الأرشيف",
     "catalog_workspace": "الدروس الجاهزة",
     "catalog_shorts": "المقاطع القصيرة",
+    "films_ready": "الأفلام الجديدة",
     "media_library": "المكتبة",
     "youtube-auto-uploader": "برنامج الرفع",
     "asr": "برنامج التفريغ",
@@ -545,6 +547,11 @@ def _film_file(film: int, column: str, kinds: dict) -> tuple[Path, str]:
     raise HTTPException(status_code=404, detail="الملف غير موجود")
 
 
+def _picture(full: Path, kind: str) -> FileResponse:
+    return FileResponse(full, media_type=kind, headers={"Cache-Control": "private, max-age=86400",
+                                                        "X-Content-Type-Options": "nosniff"})
+
+
 @app.get("/films/{film}/video", include_in_schema=False)
 def film_video(film: int, request: Request, user: User = Depends(current_user)):
     return _stream_file(request, *_film_file(film, "mp4_path", {".mp4": "video/mp4"}))
@@ -553,8 +560,35 @@ def film_video(film: int, request: Request, user: User = Depends(current_user)):
 @app.get("/films/{film}/picture", include_in_schema=False)
 def film_picture(film: int, user: User = Depends(current_user)):
     full, kind = _film_file(film, "thumb_path", {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"})
-    return FileResponse(full, media_type=kind, headers={"Cache-Control": "private, max-age=86400",
-                                                        "X-Content-Type-Options": "nosniff"})
+    return _picture(full, kind)
+
+
+# Finished films that are in no queue: this page only shows them.
+@app.get("/new-films", response_class=HTMLResponse)
+def new_films_page(request: Request, page: int = Query(1, ge=1), user: User = Depends(current_user)):
+    films, now = overview.ready_films(NEW_FILMS_DIR), datetime.now(timezone.utc)
+    pages = max(1, -(-len(films) // FILMS_A_PAGE))
+    page = min(page, pages)
+    shown = films[(page - 1) * FILMS_A_PAGE:page * FILMS_A_PAGE]
+    return _page(request, user, "new_films.html", total=len(films), page=page, pages=pages,
+                 films=[{**f, "time": overview.cairo_time(f["at"], now)} for f in shown])
+
+
+def _new_film_file(film: str, suffix: str) -> Path:
+    full = overview.ready_file(NEW_FILMS_DIR, film, suffix)
+    if not full:
+        raise HTTPException(status_code=404, detail="الملف غير موجود")
+    return full
+
+
+@app.get("/new-films/{film}/video", include_in_schema=False)
+def new_film_video(film: str, request: Request, user: User = Depends(current_user)):
+    return _stream_file(request, _new_film_file(film, ".mp4"), "video/mp4")
+
+
+@app.get("/new-films/{film}/picture", include_in_schema=False)
+def new_film_picture(film: str, user: User = Depends(current_user)):
+    return _picture(_new_film_file(film, ".jpg"), "image/jpeg")
 
 
 @app.get("/inventory", response_class=HTMLResponse)

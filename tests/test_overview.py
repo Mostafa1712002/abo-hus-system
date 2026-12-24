@@ -294,6 +294,7 @@ def client(catalog, tmp_path, monkeypatch):
     monkeypatch.setattr(db, "init_db", lambda *a: engine)
     monkeypatch.setenv("ABUHAFS_SHORTS_DIR", str(tmp_path / "shorts"))
     monkeypatch.setenv("ABUHAFS_MEDIA_ROOT", str(tmp_path / "media"))
+    monkeypatch.setenv("ABUHAFS_NEW_FILMS_DIR", str(tmp_path / "films_ready"))      # not there until a film is
     sys.modules.pop("src.dashboard_app", None)
     app = importlib.import_module("src.dashboard_app").app
     with db.get_session_factory(engine)() as s:
@@ -303,11 +304,12 @@ def client(catalog, tmp_path, monkeypatch):
     sys.modules.pop("src.dashboard_app", None)
 
 
-PAGES = ("/", "/queue", "/films", "/films?state=published", "/inventory", "/inventory/lane-a", "/actions", "/logs", "/media")
+PAGES = ("/", "/queue", "/films", "/films?state=published", "/new-films", "/inventory", "/inventory/lane-a", "/actions", "/logs", "/media")
 
 
 def test_pages_need_login_and_escape_titles(client, tmp_path):
-    for page in (*PAGES, "/catalog", "/films/2/video", "/films/2/picture"):
+    for page in (*PAGES, "/catalog", "/films/2/video", "/films/2/picture",
+                 "/new-films/-a_0/video", "/new-films/-a_0/picture"):
         r = client.get(page)
         assert r.status_code == 303 and r.headers["location"].startswith("/login"), page
     r = client.post("/login", data={"email": "t@example.com", "password": "pw", "next": "//evil.example"})
@@ -325,3 +327,49 @@ def test_pages_need_login_and_escape_titles(client, tmp_path):
     for old in ("/catalog", "/series", "/series/a b", "/video/x"):
         assert client.get(old).headers["location"] == "/inventory"
     assert client.get("/inventory/nothing").status_code == 404
+
+
+def test_new_films(client, tmp_path):
+    folder = tmp_path / "films_ready"
+    folder.mkdir()
+    secret = tmp_path / "secret.mp4"
+    secret.write_bytes(b"secret")
+
+    def film(name, raw=None, video=b"0123456789", **info):
+        info = {"id": name, "title": "فيلم", "kind": "series", "source": "", "seconds": 24.6,
+                "finished_at": "2026-12-24T10:00:00Z", **info}
+        if video:
+            (folder / f"{name}.mp4").write_bytes(video)
+        (folder / f"{name}.json").write_text(raw or json.dumps(info), "utf-8")
+
+    film("-a_0", title="الأول <script>", finished_at="2026-12-24T09:53:14+00:00")
+    film("h1", kind="hadith", source="رواه البخاري", finished_at="2026-12-24T22:30:00")
+    (folder / "h1.jpg").write_bytes(b"jpg")
+    # none of these is shown, and none of them breaks the page
+    film("cut", raw='{"id": "cut", "ti')
+    film("list", raw="[]")
+    film("deep", raw="[" * 60000)
+    film("half", title="\ud800")
+    film("nan", seconds=float("nan"))
+    film("long", seconds=float("inf"))
+    film("date", finished_at="0001-01-01T00:00:00+14:00")
+    film("kind", kind="other")
+    film("other", id="../secret")
+    film("no-video", video=None)
+    film("bad name")
+    film("link", video=None)
+    (folder / "link.mp4").symlink_to(secret)
+
+    films = overview.ready_films(folder)
+    assert [(f["id"], f["kind"], f["seconds"]) for f in films] == [("h1", "حديث", 25), ("-a_0", "سلسلة", 25)]
+    assert films[0]["at"].strftime("%d %H:%M") == "25 00:30"            # Cairo
+
+    client.post("/login", data={"email": "t@example.com", "password": "pw"})
+    page = client.get("/new-films").text
+    assert 'الأفلام الجديدة <span class="n">2</span>' in page and "رواه البخاري" in page and "0:25" in page
+    assert "<script>" not in page and "الأول &lt;script&gt;" in page
+    part = client.get("/new-films/-a_0/video", headers={"range": "bytes=2-4"})
+    assert (part.status_code, part.content, part.headers["content-range"]) == (206, b"234", "bytes 2-4/10")
+    assert client.get("/new-films/h1/picture").content == b"jpg"
+    for film_id in ("link", "nothing", "bad%20name", "..%2Fsecret", "%2E%2E%2Fsecret", "h1.mp4%00"):
+        assert client.get(f"/new-films/{film_id}/video").status_code == 404, film_id
