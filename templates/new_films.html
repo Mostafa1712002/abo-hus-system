@@ -1,0 +1,20 @@
+{% extends "_layout.html" %}
+{% from "_macros.html" import poster, player, pager %}
+{% block title %}الأفلام الجديدة{% endblock %}
+{% block main %}
+<h1>الأفلام الجديدة <span class="n">{{ total | num }}</span></h1>
+{% if films %}
+<ul class="films">
+  {% for f in films %}
+  <li>
+    {{ poster(f) }}
+    <h2><bdi>{{ f.title }}</bdi></h2>
+    <p class="sub">{{ f.kind }}{% if f.source %} · <bdi>{{ f.source }}</bdi>{% endif %}</p>
+    <p class="meta"><time datetime="{{ f.at.isoformat() }}">{{ f.time }}</time></p>
+  </li>
+  {% endfor %}
+</ul>
+{{ pager(page, pages, "/new-films?page=") }}
+{% else %}<p class="none">لا توجد أفلام</p>{% endif %}
+{{ player() }}
+{% endblock %}

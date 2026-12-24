@@ -22,8 +22,14 @@
 - [x] 3.3 Old pages in the same design; dead ones removed
 - [x] 3.4 Site videos in no queue: add button
 
+## Phase 4: new films (owner, 2026-12-24)
+- [x] 4.1 Page, video and picture routes, menu entry; test for bad json, leading dash, path tricks
+- [x] 4.2 Local check in Chrome, phone and desktop
+- [ ] 4.3 Live: folder, read-only for the dashboard, first three films, check signed in and out
+
 | Phase | Tasks | Done |
 |---|---|---|
 | 1 | 7 | 7 |
 | 2 | 5 | 4 |
 | 3 | 4 | 3 |
+| 4 | 3 | 2 |

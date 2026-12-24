@@ -2,7 +2,7 @@
 <header class="top">
   <a class="brand" href="/"><img src="/static/logo.png" alt="" width="36" height="36"><span>{{ channel_name }}</span></a>
   <nav aria-label="القائمة">
-    {% for href, label in [("/", "الرئيسية"), ("/queue", "قائمة النشر"), ("/films", "الأفلام"), ("/inventory", "المخزون"), ("/media", "المكتبة"), ("/actions", "الإجراءات"), ("/logs", "السجلات")] %}
+    {% for href, label in [("/", "الرئيسية"), ("/queue", "قائمة النشر"), ("/films", "الأفلام"), ("/new-films", "الأفلام الجديدة"), ("/inventory", "المخزون"), ("/media", "المكتبة"), ("/actions", "الإجراءات"), ("/logs", "السجلات")] %}
     <a href="{{ href }}"{% if path == href or (href != "/" and path.startswith(href + "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
     <a class="out" href="/logout"{% if user_name %} title="{{ user_name }}"{% endif %}>خروج</a>

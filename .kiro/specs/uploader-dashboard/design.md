@@ -77,3 +77,9 @@ through the login, by film id, never by a path from the request.
 
 ## Views
 Snapshot asks videos.list (key in config.json, 50 ids a call) for the published films and the last 60 days of lessons.
+
+# Phase 4: new films
+`/opt/abuhafs/films_ready/<id>.{mp4,jpg,json}` (json last, by rename) -> `overview.ready_films` -> `/new-films`,
+`/new-films/{id}/video` (the same range code as `/films`) and `/new-films/{id}/picture`. No database, no buttons.
+The folder is untrusted input: strict id, no path from the json, no link out of the folder. The unit gets it read-only
+(`ReadOnlyPaths`), because it runs as root. The address is not under `/films/`, so the menu marks one page only.

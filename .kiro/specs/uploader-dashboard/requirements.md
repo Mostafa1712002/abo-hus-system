@@ -47,5 +47,10 @@ dashboard (https://abuhafs.7erfa-system.com, FastAPI, already behind login).
 ### US-006 Films
 - THE SYSTEM SHALL show all motion films with picture, title, length and source lesson; play them in the page;
   filter waiting / published / skipped; show views for the published ones.
+### US-008 New films (owner, 2026-12-24: "a place where I see what is finished, one by one, as it comes")
+- WHEN a film is finished THE SYSTEM SHALL show it first on «الأفلام الجديدة»: picture, video on tap, title, Cairo date and
+  time, length, kind with its source, and the count of finished films.
+- THE SYSTEM SHALL NOT queue or publish anything from this page.
+- WHEN a json is broken or incomplete THE SYSTEM SHALL skip it and still open the page.
 ### US-007 One look
 - Every page behind the login, and the login itself, SHALL share one design, on phone and desktop.
