@@ -78,12 +78,13 @@ def films():      # the finished films are on this PC only; the dashboard reads 
     for p in made:
         q = F / 'clips' / p.stem / 'qa.json'; ok += q.exists() and bool(json.loads(q.read_text()).get('ok'))
     return json.dumps({'at': time.strftime('%FT%T%z'), 'films_made': len(made), 'films_ready': ok, 'target': 1000, 'gb': round(sum(p.stat().st_size for p in made) / 2**30, 1)})
+def sendable(p): return bool(re.fullmatch('[A-Za-z0-9_-]{1,64}', p.stem)) and p.is_file() and not p.is_symlink()      # these names go on a command line
 def apply():
     done = set((B / 'heard-applied.txt').read_text().split()) if (B / 'heard-applied.txt').exists() else set()
-    new = [p for p in O.glob('*.srt') if p.stem not in done]
+    new = [p for p in O.glob('*.srt') if p.stem not in done and sendable(p)]
     if not new: return
     h = 'root@7erfa-system.com'; t = f'/tmp/srtfix-heard-{int(time.time())}'
-    tar = sp.run(['tar', 'czf', '-', '-C', str(O), *[p.name for p in new]], capture_output=True, check=True).stdout
+    tar = sp.run(['tar', 'czf', '-', '-C', str(O), '--', *[f'./{p.name}' for p in new]], capture_output=True, check=True).stdout
     sp.run(['ssh', h, f'mkdir {t} && tar xzf - -C {t} --no-same-owner'], input=tar, check=True); sp.run(['scp', '-q', str(B / 'apply.py'), f'{h}:/root/abuhafs-srt-apply.py'], check=True); sp.run(['scp', '-q', str(B / 'splice_loops.py'), f'{h}:/root/splice_loops.py'], check=True)
     r = sp.run(['ssh', h, f'cat > /opt/abuhafs/youtube-auto-uploader/data/dashboard/pc.json; WHOLE=1 /opt/abuhafs/youtube-auto-uploader/venv/bin/python /root/abuhafs-srt-apply.py {t}; rm -rf {t}'], input=films(), capture_output=True, text=True, check=True); print(r.stdout[-600:], flush=True)
     with open(B / 'heard-applied.txt', 'a') as f: f.write(''.join(p.stem + '\n' for p in new))

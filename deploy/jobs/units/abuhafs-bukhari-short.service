@@ -10,13 +10,16 @@ ExecStart=/opt/abuhafs/jobs/bukhari-short/run.sh
 DynamicUser=yes
 User=abuhafsjobs
 StateDirectory=abuhafsjobs
-StateDirectoryMode=0755
+StateDirectoryMode=0700
 WorkingDirectory=/var/lib/abuhafsjobs
-Environment=HOME=/var/lib/abuhafsjobs PATH=/opt/abuhafs/jobs/bin:/usr/bin:/bin INBOX=/var/lib/abuhafsjobs/inbox
+Environment=HOME=/var/lib/abuhafsjobs PATH=/opt/abuhafs/jobs/bin:/usr/bin:/bin SHARE=/var/lib/abuhafsshare INBOX=/var/lib/abuhafsshare/inbox
 Environment=ASR_CMD=/opt/abuhafs/jobs/bin/hear PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 LANG=C.UTF-8 ASR_THREADS=2 CUT_THREADS=2 OMP_NUM_THREADS=2
 LoadCredential=groq:/opt/abuhafs/jobs/secrets/groq
 ProtectSystem=strict
 ProtectHome=yes
+ProtectProc=invisible
+SupplementaryGroups=abuhafsshare
+ReadWritePaths=/var/lib/abuhafsshare
 PrivateDevices=yes
 Nice=19
 IOSchedulingClass=idle

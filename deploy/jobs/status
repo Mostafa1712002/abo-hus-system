@@ -1,12 +1,12 @@
 #!/bin/bash
-# one look at the three jobs
-S=/var/lib/abuhafsjobs; cd $S || exit 1
+# one look at the three jobs; a number after it = more log lines
+S=/var/lib/abuhafsjobs; W=/var/lib/abuhafshadith/hadith; I=/var/lib/abuhafsshare
 for j in abuhafs-lessons abuhafs-bukhari-short abuhafs-hadith abuhafs-jobs-guard; do
   printf '%-24s %-12s %s MB (peak %s)\n' $j "$(systemctl show $j -p ActiveState --value)" $(systemctl show $j -p MemoryCurrent -p MemoryPeak --value | awk '{print ($1 ~ /^[0-9]+$/) ? int($1/1048576) : "-"}'); done
-echo "slice: $(systemctl show abuhafsjobs.slice -p FreezerState --value), $(( $(cat /sys/fs/cgroup/abuhafsjobs.slice/memory.current 2>/dev/null || echo 0)/1048576 )) MB;  server: $(awk '/^MemAvailable/{print int($2/1024)}' /proc/meminfo) MB available, load $(cut -d' ' -f1-3 /proc/loadavg), $(df -h --output=avail / | tail -1 | tr -d ' ') disk free"
-[ -e youtube-refused ] && echo "YouTube last refused: $(date -r youtube-refused '+%F %T %Z')"
+echo "together: $(systemctl show abuhafsjobs.slice -p FreezerState --value), $(( $(cat /sys/fs/cgroup/abuhafsjobs.slice/memory.current 2>/dev/null || echo 0)/1048576 )) MB;  server: $(awk '/^MemAvailable/{print int($2/1024)}' /proc/meminfo) MB available, load $(cut -d' ' -f1-3 /proc/loadavg), $(df -h --output=avail / | tail -1 | tr -d ' ') disk free"
+find $I/youtube-refused -newermt 2026-01-01 -printf 'YouTube last refused: %TF %.8TT\n'
 c(){ compgen -G "$1" | wc -l; }
-echo "lessons: heard $(c 'lessons/heard/*.srt') (of which not on the site yet: $(comm -23 <(ls lessons/heard | sed -n 's/\.srt$//p' | sort) <(sort lessons/heard-applied.txt) | wc -l)), audio waiting in inbox: $(c 'inbox/*.m4a')"
-echo "bukhari: done $(while read -r x; do [ -s "bukhari-short/out/${x%%:*}.srt" ] && echo 1; done < bukhari-short/short-list.txt | wc -l) of $(wc -l < bukhari-short/short-list.txt)"
-echo "hadith: ready $(c 'hadith/clips/*/words.json'), refused $(c 'hadith/clips/*/reject.txt'), still to cut $(c 'hadith/clips/*/win.wav')"
+echo "lessons: heard $(c "$S/lessons/heard/*.srt"), gone or empty $(c "$S/lessons/heard/*.bad"), audio waiting in the inbox: $(c "$I/inbox/*.m4a")"
+echo "bukhari: done $(while read -r x; do [ -s "$S/bukhari-short/out/${x%%:*}.srt" ] && echo 1; done < $S/bukhari-short/short-list.txt | wc -l) of $(wc -l < $S/bukhari-short/short-list.txt)"
+echo "hadith: ready $(c "$W/clips/*/words.json"), refused $(c "$W/clips/*/reject.txt"), still to cut $(c "$W/clips/*/win.wav")"
 for j in abuhafs-lessons abuhafs-bukhari-short abuhafs-hadith; do echo "-- $j"; journalctl -u $j -n ${1:-3} --no-pager -o cat; done

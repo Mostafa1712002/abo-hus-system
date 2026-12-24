@@ -10,7 +10,7 @@ while :; do
   if [ -z "$(find "$SHORTS_DIR/listened" -mmin -180 2>/dev/null)" ]; then touch "$SHORTS_DIR/listened"; f $P listen 40; fi      # YouTube is asked at most every three hours
   bad=      # its refusal does not hold up the clips that are already here
   f $P review
-  f flock "$HOME/heavy.lock" $P cut 20
+  f flock "$SHARE/heavy.lock" $P cut 20
   f $P hear
   if [ -z "$bad" ] && compgen -G "$SHORTS_DIR/clips/*/win.wav" >/dev/null; then sleep 30; else sleep 3h; fi
 done

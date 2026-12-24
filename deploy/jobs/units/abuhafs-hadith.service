@@ -8,15 +8,20 @@ StartLimitIntervalSec=0
 Slice=abuhafsjobs.slice
 ExecStart=/opt/abuhafs/jobs/hadith/run.sh
 DynamicUser=yes
-User=abuhafsjobs
-StateDirectory=abuhafsjobs
-StateDirectoryMode=0755
-WorkingDirectory=/var/lib/abuhafsjobs
-Environment=HOME=/var/lib/abuhafsjobs PATH=/opt/abuhafs/jobs/bin:/usr/bin:/bin INBOX=/var/lib/abuhafsjobs/inbox
+User=abuhafshadith
+StateDirectory=abuhafshadith
+StateDirectoryMode=0700
+# the Claude token is in this unit only, under a user of its own
+Environment=CLAUDE_CONFIG_DIR=/var/lib/abuhafshadith/claude
+WorkingDirectory=/var/lib/abuhafshadith
+Environment=HOME=/var/lib/abuhafshadith PATH=/opt/abuhafs/jobs/bin:/usr/bin:/bin SHARE=/var/lib/abuhafsshare INBOX=/var/lib/abuhafsshare/inbox
 Environment=ASR_CMD=/opt/abuhafs/jobs/bin/hear PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 LANG=C.UTF-8 ASR_THREADS=2 CUT_THREADS=2 OMP_NUM_THREADS=2
 LoadCredential=claude:/opt/abuhafs/youtube-auto-uploader/credentials/claude_oauth.token
 ProtectSystem=strict
 ProtectHome=yes
+ProtectProc=invisible
+SupplementaryGroups=abuhafsshare
+ReadWritePaths=/var/lib/abuhafsshare
 PrivateDevices=yes
 Nice=19
 IOSchedulingClass=idle
